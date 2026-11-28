@@ -1,0 +1,63 @@
+{
+  "name": "privatedoc-studio-pro",
+  "productName": "PrivateDoc Studio Pro",
+  "version": "1.0.0",
+  "description": "100% Offline PDF to Word & Word to PDF Converter with Smart Redaction & Privacy Shield",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/verifyEngine.js",
+    "dist:exe": "electron-builder --win portable",
+    "dist:store": "electron-builder --win appx",
+    "dist:all": "electron-builder --win appx portable"
+  },
+  "keywords": [
+    "pdf-to-word",
+    "word-to-pdf",
+    "offline-converter",
+    "privacy",
+    "redaction",
+    "microsoft-store"
+  ],
+  "author": "PrivateDoc Studio",
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "com.privatedocstudio.pro",
+    "productName": "PrivateDoc Studio Pro",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "appx",
+        "portable"
+      ]
+    },
+    "appx": {
+      "identityName": "PrivateDocStudio.PrivateDocStudioPro",
+      "publisher": "CN=PrivateDocStudio",
+      "publisherDisplayName": "PrivateDoc Studio",
+      "applicationId": "PrivateDocStudioPro",
+      "backgroundColor": "#0b0f19",
+      "displayName": "PrivateDoc Studio Pro - 100% Offline PDF & Word Converter",
+      "languages": [
+        "vi-VN",
+        "en-US"
+      ]
+    }
+  },
+  "dependencies": {
+    "docx": "^9.5.1",
+    "jszip": "^3.10.1",
+    "mammoth": "^1.9.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^5.4.624"
+  },
+  "devDependencies": {
+    "electron": "^35.1.2",
+    "electron-builder": "^26.8.1"
+  }
+}
