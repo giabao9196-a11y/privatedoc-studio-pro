@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PrivateDoc Studio Pro — 100% Offline PDF & Word Suite</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">PrivateDoc <span class="pro-badge">PRO</span></div>
+          <div class="brand-sub" data-i18n="brandSub">100% Offline Document Suite</div>
+        </div>
+      </div>
+
+      <!-- Air-Gap Live Pill -->
+      <div class="airgap-card">
+        <div class="airgap-dot"></div>
+        <div class="airgap-info">
+          <div class="airgap-title" data-i18n="airgapTitle">AIR-GAP FIREWALL: BẬT</div>
+          <div class="airgap-desc" data-i18n="airgapDesc">0 byte gửi ra Internet • 100% Local CPU</div>
+        </div>
+      </div>
+
+      <!-- Navigation -->
+      <nav class="nav-menu">
+        <button class="nav-item active" data-tab="convert">
+          <span class="nav-icon">🔄</span>
+          <div class="nav-label">
+            <strong data-i18n="navConvertTitle">Chuyển Đổi PDF ⇄ Word</strong>
+            <small data-i18n="navConvertSub">Batch PDF sang Word & ngược lại</small>
+          </div>
+        </button>
+
+        <button class="nav-item" data-tab="privacy">
+          <span class="nav-icon">🕵️‍♂️</span>
+          <div class="nav-label">
+            <strong data-i18n="navPrivacyTitle">Lá Chắn Bảo Mật</strong>
+            <small data-i18n="navPrivacySub">Che CCCD, SĐT, Lương & Xóa Metadata</small>
+          </div>
+        </button>
+
+        <button class="nav-item" data-tab="watermark">
+          <span class="nav-icon">🛡️</span>
+          <div class="nav-label">
+            <strong data-i18n="navWatermarkTitle">Đóng Dấu Tài Liệu Mật</strong>
+            <small data-i18n="navWatermarkSub">Chèn Watermark bảo vệ bản quyền</small>
+          </div>
+        </button>
+
+        <button class="nav-item" data-tab="organizer">
+          <span class="nav-icon">✂️</span>
+          <div class="nav-label">
+            <strong data-i18n="navOrgTitle">Gộp • Tách • Nén PDF</strong>
+            <small data-i18n="navOrgSub">Bộ công cụ xử lý trang PDF</small>
+          </div>
+        </button>
+
+        <button class="nav-item" data-tab="audit">
+          <span class="nav-icon">🔒</span>
+          <div class="nav-label">
+            <strong data-i18n="navAuditTitle">Chứng Nhận Air-Gap</strong>
+            <small data-i18n="navAuditSub">Kiểm tra tường lửa & Microsoft Store</small>
+          </div>
+        </button>
+      </nav>
+
+      <!-- Sample Demo Generator & Language Switch -->
+      <div class="sidebar-footer">
+        <button id="btnGenerateSample" class="btn-sample">
+          <span>✨</span>
+          <span data-i18n="btnSample">Tạo File Hợp Đồng Mẫu Để Test</span>
+        </button>
+
+        <div class="footer-controls">
+          <button id="btnLangToggle" class="btn-ghost" title="Switch Language VI / EN">
+            🌐 VI / EN
+          </button>
+          <span class="version-tag">v1.0.0 Store Ready</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-area">
+      <!-- Top Bar: Output folder + File Queue summary -->
+      <header class="topbar">
+        <div class="output-picker">
+          <span class="output-label" data-i18n="outputFolderLabel">📁 Thư mục lưu file:</span>
+          <code id="outputDirDisplay">Cùng thư mục với file gốc (Mặc định)</code>
+          <button id="btnSelectOutputDir" class="btn-xs" data-i18n="btnChangeDir">Đổi thư mục...</button>
+          <button id="btnResetOutputDir" class="btn-xs btn-muted" title="Reset">↺</button>
+        </div>
+
+        <div class="queue-badge">
+          <span id="fileCountBadge">0 file</span>
+          <button id="btnClearFiles" class="btn-xs btn-danger-outline" data-i18n="btnClearList">Xóa danh sách</button>
+        </div>
+      </header>
+
+      <!-- Shared Drag & Drop Zone + File Queue -->
+      <section class="workspace-grid">
+        <div class="file-panel">
+          <div id="dropZone" class="drop-zone">
+            <div class="drop-icon">📄 ⇄ 📝</div>
+            <h3 data-i18n="dropTitle">Kéo thả file PDF hoặc Word (.docx) vào đây</h3>
+            <p data-i18n="dropDesc">Xử lý hàng loạt 100% trên máy tính của bạn — Không giới hạn dung lượng, không tải lên mạng</p>
+            <div class="drop-actions">
+              <button id="btnBrowseAll" class="btn-primary">
+                <span>📂</span> <span data-i18n="btnBrowseFiles">Chọn File PDF / Word...</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Selected Files Table -->
+          <div class="file-list-container">
+            <div class="section-header">
+              <h4 data-i18n="queueTitle">Danh sách tài liệu chờ xử lý</h4>
+              <span id="progressStatusText" class="progress-text">Sẵn sàng</span>
+            </div>
+            <div id="fileList" class="file-list">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT PANEL: Active Module Controls & Results -->
+        <div class="control-panel">
+          <!-- TAB 1: CONVERT STUDIO -->
+          <div id="tab-convert" class="tab-pane active">
+            <div class="pane-header">
+              <h2 data-i18n="convertHeader">🔄 Chuyển Đổi PDF ⇄ Word (.docx)</h2>
+              <p data-i18n="convertDesc">Giữ nguyên cấu trúc đoạn văn, tiêu đề, bảng biểu và font chữ Tiếng Việt Unicode.</p>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="convertModeLabel">Chế độ chuyển đổi:</label>
+              <div class="radio-cards">
+                <label class="radio-card selected">
+                  <input type="radio" name="convertMode" value="auto" checked />
+                  <div>
+                    <strong data-i18n="modeAutoTitle">⚡ Tự động nhận diện (Auto)</strong>
+                    <small data-i18n="modeAutoDesc">File PDF → xuất ra Word (.docx) | File Word → xuất ra PDF</small>
+                  </div>
+                </label>
+
+                <label class="radio-card">
+                  <input type="radio" name="convertMode" value="pdf-to-word" />
+                  <div>
+                    <strong data-i18n="modePdf2WordTitle">📕 PDF sang Word (.docx)</strong>
+                    <small data-i18n="modePdf2WordDesc">Tái tạo văn bản, tiêu đề và bảng biểu có thể chỉnh sửa</small>
+                  </div>
+                </label>
+
+                <label class="radio-card">
+                  <input type="radio" name="convertMode" value="word-to-pdf" />
+                  <div>
+                    <strong data-i18n="modeWord2PdfTitle">📘 Word (.docx) sang PDF</strong>
+                    <small data-i18n="modeWord2PdfDesc">Render PDF chuẩn A4 sắc nét, không cần cài đặt MS Office</small>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="privacyAddonLabel">Tùy chọn bảo mật đi kèm khi chuyển đổi:</label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="chkConvertScrubMeta" checked />
+                <span data-i18n="chkScrubMetaText">Tự động xóa sạch Metadata ẩn (Tên tác giả, tên máy tính, công ty)</span>
+              </label>
+              <div class="input-inline">
+                <label for="txtConvertWatermark" data-i18n="optWatermarkLabel">Đóng dấu Watermark (tùy chọn khi xuất PDF):</label>
+                <input type="text" id="txtConvertWatermark" placeholder="VD: TÀI LIỆU MẬT - INTERNAL USE ONLY (Để trống nếu không dùng)" />
+              </div>
+            </div>
+
+            <button id="btnRunConvert" class="btn-run">
+              <span>🚀</span> <span data-i18n="btnRunConvert">Bắt Đầu Chuyển Đổi Ngay</span>
+            </button>
+          </div>
+
+          <!-- TAB 2: PRIVACY SHIELD (SMART REDACTION & METADATA SCRUBBER) -->
+          <div id="tab-privacy" class="tab-pane">
+            <div class="pane-header">
+              <h2 data-i18n="privacyHeader">🕵️‍♂️ Lá Chắn Bảo Mật (Smart Redactor & Scrubber)</h2>
+              <p data-i18n="privacyDesc">Bôi đen vĩnh viễn thông tin nhạy cảm trong Hợp đồng PDF/Word hoặc xóa dấu vết máy tính trước khi gửi cho đối tác.</p>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="privacyActionLabel">Chọn tác vụ bảo mật:</label>
+              <div class="radio-cards">
+                <label class="radio-card selected">
+                  <input type="radio" name="privacyAction" value="redact" checked />
+                  <div>
+                    <strong data-i18n="actRedactTitle">██ Smart Redaction (Bôi đen thông tin nhạy cảm)</strong>
+                    <small data-i18n="actRedactDesc">Tự động tìm & che đen vĩnh viễn dữ liệu mật trên PDF và Word</small>
+                  </div>
+                </label>
+
+                <label class="radio-card">
+                  <input type="radio" name="privacyAction" value="scrub-metadata" />
+                  <div>
+                    <strong data-i18n="actScrubTitle">🧹 Metadata Scrubber (Xóa sạch dấu vết ẩn)</strong>
+                    <small data-i18n="actScrubDesc">Giữ nguyên nội dung nhưng xóa sạch Author, Company, Lịch sử sửa</small>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div id="redactionConfigBox" class="form-group">
+              <label data-i18n="autoDetectLabel">Tự động quét và bôi đen (Auto-Detect Regex):</label>
+              <div class="checkbox-grid">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chkRedactId" checked />
+                  <span data-i18n="chkIdCard">Số CCCD / CMND (9 & 12 số)</span>
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chkRedactPhone" checked />
+                  <span data-i18n="chkPhone">Số điện thoại (+84 / 09x / 03x...)</span>
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chkRedactEmail" checked />
+                  <span data-i18n="chkEmail">Địa chỉ Email</span>
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chkRedactBank" checked />
+                  <span data-i18n="chkBank">Số thẻ / Số tài khoản (13-16 số)</span>
+                </label>
+              </div>
+
+              <div class="input-inline" style="margin-top: 10px;">
+                <label for="txtCustomKeywords" data-i18n="customKwLabel">Từ khóa mật muốn che thêm (cách nhau bởi dấu phẩy):</label>
+                <input type="text" id="txtCustomKeywords" placeholder="VD: 85.000.000 VNĐ, 500.000.000 VNĐ, Lê Hoàng Bảo Ngọc" value="85.000.000 VNĐ, 500.000.000 VNĐ" />
+              </div>
+            </div>
+
+            <button id="btnRunPrivacy" class="btn-run btn-purple">
+              <span>🛡️</span> <span data-i18n="btnRunPrivacy">Thực Thi Bảo Mật Tài Liệu</span>
+            </button>
+          </div>
+
+          <!-- TAB 3: WATERMARK & SECURITY -->
+          <div id="tab-watermark" class="tab-pane">
+            <div class="pane-header">
+              <h2 data-i18n="wmHeader">🛡️ Đóng Dấu Tài Liệu Mật (PDF Watermark)</h2>
+              <p data-i18n="wmDesc">Chèn chữ chéo lên toàn bộ các trang PDF để ngăn chặn sao chép hoặc rò rỉ tài liệu nội bộ.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="txtWatermarkContent" data-i18n="wmTextLabel">Nội dung dấu Watermark:</label>
+              <input type="text" id="txtWatermarkContent" value="CONFIDENTIAL - TAI LIEU MAT NOI BO" />
+              <div class="preset-chips">
+                <button type="button" class="chip" data-wm="CONFIDENTIAL - TAI LIEU MAT">CONFIDENTIAL</button>
+                <button type="button" class="chip" data-wm="DO NOT COPY - CAM SAO CHEP">DO NOT COPY</button>
+                <button type="button" class="chip" data-wm="DRAFT - BAN DU THAO">DRAFT</button>
+                <button type="button" class="chip" data-wm="INTERNAL USE ONLY">INTERNAL ONLY</button>
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="rngWmSize" data-i18n="wmSizeLabel">Cỡ chữ (Font Size): <span id="lblWmSize">38</span>pt</label>
+                <input type="range" id="rngWmSize" min="20" max="72" value="38" />
+              </div>
+              <div class="form-group">
+                <label for="rngWmOpacity" data-i18n="wmOpacityLabel">Độ đậm (Opacity): <span id="lblWmOpacity">18</span>%</label>
+                <input type="range" id="rngWmOpacity" min="5" max="50" value="18" />
+              </div>
+            </div>
+
+            <button id="btnRunWatermark" class="btn-run">
+              <span>🔖</span> <span data-i18n="btnRunWatermark">Đóng Dấu Watermark Hàng Loạt</span>
+            </button>
+          </div>
+
+          <!-- TAB 4: PDF ORGANIZER -->
+          <div id="tab-organizer" class="tab-pane">
+            <div class="pane-header">
+              <h2 data-i18n="orgHeader">✂️ Bộ Công Cụ Gộp • Tách • Nén PDF</h2>
+              <p data-i18n="orgDesc">Gộp nhiều file PDF thành một, trích xuất trang theo ý muốn hoặc tối ưu dung lượng PDF.</p>
+            </div>
+
+            <div class="form-group">
+              <label data-i18n="orgActionLabel">Chọn thao tác:</label>
+              <div class="radio-cards">
+                <label class="radio-card selected">
+                  <input type="radio" name="orgOperation" value="merge" checked />
+                  <div>
+                    <strong data-i18n="orgMergeTitle">🔗 Gộp File PDF (Merge PDFs)</strong>
+                    <small data-i18n="orgMergeDesc">Nối tất cả các file PDF trong danh sách thành 1 file duy nhất</small>
+                  </div>
+                </label>
+
+                <label class="radio-card">
+                  <input type="radio" name="orgOperation" value="split" />
+                  <div>
+                    <strong data-i18n="orgSplitTitle">✂️ Cắt / Trích Xuất Trang (Split PDF)</strong>
+                    <small data-i18n="orgSplitDesc">Lấy các trang chỉ định (VD: 1-3, 5) ra file PDF mới</small>
+                  </div>
+                </label>
+
+                <label class="radio-card">
+                  <input type="radio" name="orgOperation" value="compress" />
+                  <div>
+                    <strong data-i18n="orgCompressTitle">⚡ Tối Ưu & Nén PDF (Optimize & Clean Stream)</strong>
+                    <small data-i18n="orgCompressDesc">Nén cấu trúc Object Stream và loại bỏ dữ liệu thừa</small>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div id="splitRangeBox" class="form-group" style="display: none;">
+              <label for="txtPageRanges" data-i18n="splitRangeLabel">Nhập số trang cần trích xuất (VD: 1, 2-4):</label>
+              <input type="text" id="txtPageRanges" value="1" placeholder="1-2, 4" />
+            </div>
+
+            <button id="btnRunOrganizer" class="btn-run">
+              <span>⚙️</span> <span data-i18n="btnRunOrganizer">Thực Hiện Xử Lý PDF</span>
+            </button>
+          </div>
+
+          <!-- TAB 5: AIR-GAP AUDIT & MICROSOFT STORE READINESS -->
+          <div id="tab-audit" class="tab-pane">
+            <div class="pane-header">
+              <h2 data-i18n="auditHeader">🔒 Chứng Nhận Air-Gap & Microsoft Store</h2>
+              <p data-i18n="auditDesc">Báo cáo kỹ thuật thời gian thực chứng minh ứng dụng không gửi bất kỳ dữ liệu nào ra ngoài.</p>
+            </div>
+
+            <div class="audit-grid">
+              <div class="audit-stat">
+                <span class="stat-label">Trạng thái Tường lửa Nội bộ</span>
+                <strong class="stat-val text-green">ACTIVE (CHẶN 100% HTTP/HTTPS)</strong>
+              </div>
+              <div class="audit-stat">
+                <span class="stat-label">Dữ liệu gửi ra đám mây</span>
+                <strong class="stat-val text-green">0 Bytes</strong>
+              </div>
+              <div class="audit-stat">
+                <span class="stat-label">Kết nối ngoài đã bị chặn</span>
+                <strong id="auditBlockedCount" class="stat-val">0</strong>
+              </div>
+              <div class="audit-stat">
+                <span class="stat-label">Chuẩn đóng gói Microsoft Store</span>
+                <strong class="stat-val">MSIX / AppX Ready</strong>
+              </div>
+            </div>
+
+            <div class="store-guide-box">
+              <h4>📦 Tối ưu hóa khi đăng bán lên Microsoft Store:</h4>
+              <ul>
+                <li><strong>100% Self-Contained:</strong> Không yêu cầu máy khách hàng cài đặt Microsoft Word, Python hay Adobe Acrobat.</li>
+                <li><strong>Zero Telemetry Compliance:</strong> Đáp ứng tiêu chuẩn bảo mật cho khách hàng Luật sư, Kế toán, Nhân sự (HR), Y tế và Ngân hàng.</li>
+                <li><strong>Đóng gói 1 lệnh:</strong> Chạy <code>npm run dist:store</code> hoặc <code>npm run dist:exe</code> để xuất file cài đặt thương mại.</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- RESULTS LOG DRAWER -->
+          <div class="results-box">
+            <div class="section-header">
+              <h4 data-i18n="resultsTitle">✅ Kết quả xử lý gần nhất</h4>
+              <span id="resultSummaryBadge" class="badge-subtle">Chưa có tác vụ</span>
+            </div>
+            <div id="resultsList" class="results-list">
+              <div class="empty-result" data-i18n="emptyResultText">
+                Bấm "✨ Tạo File Hợp Đồng Mẫu Để Test" ở góc trái bên dưới hoặc kéo thả file của bạn vào để trải nghiệm ngay!
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
