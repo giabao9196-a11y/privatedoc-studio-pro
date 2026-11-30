@@ -618,7 +618,7 @@ async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPri
 </body>
 </html>`;
 
-    await electronPrintHtmlToPdf(styledHtml, outputPath);
+    await electronPrintHtmlToPdf(styledHtml, outputPath, { docxPath: inputPath });
 
     if (options.scrubMetadata || options.watermarkText) {
       const pdfBytes = fs.readFileSync(outputPath);

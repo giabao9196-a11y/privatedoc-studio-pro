@@ -8,31 +8,106 @@ let mainWindow = null;
 let blockedOutboundRequests = 0;
 
 /**
- * Render HTML buffer directly to a clean PDF using a hidden local Chromium window
- * (100% offline, supports full Vietnamese Unicode, tables, images, and CSS styling)
+ * Render HTML buffer OR native .docx buffer (via docx-preview) directly to a clean PDF
+ * using a hidden local Chromium window (100% offline, preserves exact Word tables, tab stops,
+ * indentations, headers, signature blocks, and Vietnamese Times New Roman typography!)
  */
-async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath) {
+async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath, options = {}) {
   const tempHtmlPath = path.join(os.tmpdir(), `pds_render_${Date.now()}_${Math.random().toString(36).slice(2)}.html`);
-  fs.writeFileSync(tempHtmlPath, htmlContent, 'utf-8');
+
+  let finalHtml = htmlContent;
+  let useZeroPageMargins = false;
+
+  if (options && options.docxPath && fs.existsSync(options.docxPath)) {
+    try {
+      const b64Docx = fs.readFileSync(options.docxPath).toString('base64');
+      let jszipDir = path.dirname(require.resolve('jszip'));
+      let docxPreviewDir = path.dirname(require.resolve('docx-preview'));
+      if (jszipDir.includes('app.asar') && !jszipDir.includes('app.asar.unpacked')) {
+        jszipDir = jszipDir.replace('app.asar', 'app.asar.unpacked');
+      }
+      if (docxPreviewDir.includes('app.asar') && !docxPreviewDir.includes('app.asar.unpacked')) {
+        docxPreviewDir = docxPreviewDir.replace('app.asar', 'app.asar.unpacked');
+      }
+      const jszipPath = path.join(jszipDir, '..', 'dist', 'jszip.min.js').replace(/\\/g, '/');
+      const docxPreviewPath = path.join(docxPreviewDir, 'docx-preview.min.js').replace(/\\/g, '/');
+
+      finalHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { size: A4; margin: 0; }
+    html, body { margin: 0; padding: 0; background: #ffffff; -webkit-print-color-adjust: exact; }
+    .docx-wrapper { background: #ffffff !important; padding: 0 !important; display: block !important; }
+    .docx-wrapper > section.docx {
+      box-shadow: none !important;
+      margin: 0 auto !important;
+      box-sizing: border-box !important;
+    }
+  </style>
+  <script src="file:///${jszipPath}"></script>
+  <script src="file:///${docxPreviewPath}"></script>
+</head>
+<body>
+  <div id="docx-container"></div>
+  <script>
+    window.__renderDocxPreview = async function() {
+      try {
+        const raw = atob("${b64Docx}");
+        const uint8 = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) uint8[i] = raw.charCodeAt(i);
+        await docx.renderAsync(uint8.buffer, document.getElementById('docx-container'), null, {
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          ignoreFonts: false,
+          breakPages: true,
+          useBase64URL: true
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err ? (err.message || String(err)) : 'Unknown docx-preview error' };
+      }
+    };
+  </script>
+</body>
+</html>`;
+      useZeroPageMargins = true;
+    } catch (e) {
+      // Fallback to standard HTML content
+      finalHtml = htmlContent;
+      useZeroPageMargins = false;
+    }
+  }
+
+  fs.writeFileSync(tempHtmlPath, finalHtml, 'utf-8');
 
   const printWin = new BrowserWindow({
     show: false,
-    width: 794,
-    height: 1123,
+    width: 900,
+    height: 1200,
     webPreferences: {
       offscreen: true,
-      contextIsolation: true,
-      sandbox: true
+      contextIsolation: false,
+      nodeIntegration: false,
+      webSecurity: false
     }
   });
 
   try {
     await printWin.loadFile(tempHtmlPath);
+    if (useZeroPageMargins) {
+      const res = await printWin.webContents.executeJavaScript('window.__renderDocxPreview && window.__renderDocxPreview()');
+      if (!res || !res.ok) {
+        throw new Error(res && res.error ? res.error : 'docx-preview failed');
+      }
+    }
     const pdfData = await printWin.webContents.printToPDF({
       printBackground: true,
       pageSize: 'A4',
       margins: {
-        marginType: 'default'
+        marginType: useZeroPageMargins ? 'none' : 'default'
       }
     });
     fs.writeFileSync(outputPdfPath, pdfData);
