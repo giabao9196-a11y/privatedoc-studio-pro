@@ -3,6 +3,7 @@ dist/
 dist-v2/
 dist-v2.0.1/
 dist-v2.0.2/
+dist-v2.1.0/
 *.log
 .DS_Store
 Thumbs.db

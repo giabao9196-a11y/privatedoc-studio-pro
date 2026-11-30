@@ -7,6 +7,8 @@ const {
   Paragraph,
   TextRun,
   HeadingLevel,
+  AlignmentType,
+  BorderStyle,
   Table,
   TableRow,
   TableCell,
@@ -208,15 +210,18 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
         const tx = item.transform;
         const x = tx[4];
         const y = tx[5];
-        const fontHeight = Math.round(Math.hypot(tx[2], tx[3]) || item.height || 11);
-        const isBold = /bold|black|heavy|demi/i.test(item.fontName || '');
+        const fontHeight = Math.round(Math.hypot(tx[2], tx[3]) || item.height || 12);
+        const fontName = item.fontName || '';
+        const isBold = /bold|black|heavy|demi/i.test(fontName);
+        const isItalic = /italic|oblique/i.test(fontName);
         return {
           text: item.str.normalize('NFC'),
           x,
           y,
           width: item.width || 0,
           height: fontHeight,
-          isBold
+          isBold,
+          isItalic
         };
       });
 
@@ -275,13 +280,15 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
           y: item.y,
           items: [item],
           maxHeight: item.height,
-          isBold: item.isBold
+          isBold: item.isBold,
+          isItalic: item.isItalic
         };
         lines.push(matchedLine);
       } else {
         matchedLine.items.push(item);
         if (item.height > matchedLine.maxHeight) matchedLine.maxHeight = item.height;
         if (item.isBold) matchedLine.isBold = true;
+        if (item.isItalic) matchedLine.isItalic = true;
       }
     }
 
@@ -297,24 +304,27 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
             startX: it.x,
             endX: it.x + it.width,
             isBold: it.isBold,
+            isItalic: it.isItalic,
             height: it.height
           };
         } else {
           const gap = it.x - currentSeg.endX;
-          if (gap > 28) {
+          if (gap > 24) {
             segments.push(currentSeg);
             currentSeg = {
               text: it.text,
               startX: it.x,
               endX: it.x + it.width,
               isBold: it.isBold,
+              isItalic: it.isItalic,
               height: it.height
             };
           } else {
-            const needSpace = gap > 1.8 && !currentSeg.text.endsWith(' ') && !it.text.startsWith(' ');
+            const needSpace = gap > 1.5 && !currentSeg.text.endsWith(' ') && !it.text.startsWith(' ');
             currentSeg.text += (needSpace ? ' ' : '') + it.text;
             currentSeg.endX = Math.max(currentSeg.endX, it.x + it.width);
             if (it.isBold) currentSeg.isBold = true;
+            if (it.isItalic) currentSeg.isItalic = true;
           }
         }
       }
@@ -324,6 +334,9 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
         y: line.y,
         fontSize: line.maxHeight,
         isBold: line.isBold,
+        isItalic: line.isItalic,
+        startX: segments.length ? segments[0].startX : 0,
+        endX: segments.length ? segments[segments.length - 1].endX : 0,
         segments,
         fullText: segments.map(s => s.text).join('   ')
       };
@@ -350,14 +363,184 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
   let totalWords = 0;
   let detectedTables = 0;
 
+  const noBorders = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
+  };
+
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
     const page = pages[pIdx];
     const lines = page.lines;
+    const pageW = page.width || 595.28;
+    const midX = pageW * 0.45;
+
+    // Determine page left margin from minimum startX of normal lines
+    const validStarts = lines
+      .map(l => (l.segments && l.segments.length ? l.segments[0].startX : 0))
+      .filter(x => x > 15 && x < pageW * 0.35);
+    const baseLeftMargin = validStarts.length ? Math.min(...validStarts) : 56;
 
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
 
+      // 1. Detect 2-column split rows OR multi-column tables!
+      // A line is a 2-column split if it has 2 segments where segment[0] starts on the left and segment[1] starts past midX,
+      // OR if it's part of a block where lines alternate/share left & right column positions (like "Nơi nhận:" on left and "KT. TRƯỞNG PHÒNG / Phạm Sỹ Hải" on right!)
+      const hasTwoColumnSplit =
+        line.segments &&
+        line.segments.length === 2 &&
+        line.segments[0].startX < midX &&
+        line.segments[1].startX >= midX * 0.85;
+
+      if (hasTwoColumnSplit) {
+        const leftColParagraphs = [];
+        const rightColParagraphs = [];
+        let j = i;
+
+        while (j < lines.length) {
+          const cur = lines[j];
+          const segs = cur.segments || [];
+          if (segs.length === 0) {
+            j++;
+            continue;
+          }
+
+          // Check vertical gap to previous line in block - if huge gap (> 130pt), stop block unless it's the signature name line!
+          if (j > i) {
+            const prevY = lines[j - 1].y;
+            const dy = Math.abs(prevY - cur.y);
+            if (dy > 130) break;
+
+            // If we hit a normal full-width paragraph (starts on left and extends past 65% of page width as a single segment), end the 2-column block
+            if (segs.length === 1 && segs[0].startX < midX * 0.8 && segs[0].endX > pageW * 0.65) {
+              break;
+            }
+          }
+
+          if (segs.length === 2 && segs[0].startX < midX && segs[1].startX >= midX * 0.85) {
+            // Both left and right column on this row
+            const leftSeg = segs[0];
+            const rightSeg = segs[1];
+            totalWords += leftSeg.text.split(/\s+/).filter(Boolean).length + rightSeg.text.split(/\s+/).filter(Boolean).length;
+
+            leftColParagraphs.push(
+              new Paragraph({
+                spacing: { after: 80, line: 260 },
+                children: [
+                  new TextRun({
+                    text: leftSeg.text,
+                    bold: leftSeg.isBold,
+                    italics: leftSeg.isItalic || /^nơi nhận/i.test(leftSeg.text.trim()),
+                    size: Math.max(20, Math.min(28, Math.round((leftSeg.height || cur.fontSize || 12) * 2))),
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+
+            rightColParagraphs.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 80, line: 260 },
+                children: [
+                  new TextRun({
+                    text: rightSeg.text,
+                    bold: rightSeg.isBold || /^[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ\s.]+$/.test(rightSeg.text.trim()),
+                    italics: rightSeg.isItalic,
+                    size: Math.max(22, Math.min(28, Math.round((rightSeg.height || cur.fontSize || 12) * 2))),
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            j++;
+          } else if (segs.length === 1 && segs[0].startX >= midX * 0.85) {
+            // Right-column only line (e.g. signer's name "Phạm Sỹ Hải" or title below)
+            const rightSeg = segs[0];
+            const dy = j > i ? Math.abs(lines[j - 1].y - cur.y) : 14;
+            const beforeSpace = dy > 35 ? Math.min(1400, Math.round(dy * 15)) : 0;
+            totalWords += rightSeg.text.split(/\s+/).filter(Boolean).length;
+
+            rightColParagraphs.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { before: beforeSpace, after: 80, line: 260 },
+                children: [
+                  new TextRun({
+                    text: rightSeg.text,
+                    bold: rightSeg.isBold || true,
+                    italics: rightSeg.isItalic,
+                    size: Math.max(22, Math.min(28, Math.round((rightSeg.height || cur.fontSize || 12) * 2))),
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            j++;
+          } else if (segs.length === 1 && segs[0].startX < midX * 0.85 && segs[0].endX <= pageW * 0.65) {
+            // Left-column only short line (e.g., "- Các Khoa, Phòng...", "- Lưu: TTPC.")
+            const leftSeg = segs[0];
+            totalWords += leftSeg.text.split(/\s+/).filter(Boolean).length;
+
+            leftColParagraphs.push(
+              new Paragraph({
+                spacing: { after: 80, line: 260 },
+                children: [
+                  new TextRun({
+                    text: leftSeg.text,
+                    bold: leftSeg.isBold,
+                    italics: leftSeg.isItalic,
+                    size: Math.max(20, Math.min(26, Math.round((leftSeg.height || cur.fontSize || 11) * 2))),
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            j++;
+          } else {
+            break;
+          }
+        }
+
+        detectedTables++;
+        docChildren.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: {
+              top: noBorders.top,
+              bottom: noBorders.bottom,
+              left: noBorders.left,
+              right: noBorders.right,
+              insideHorizontal: noBorders.top,
+              insideVertical: noBorders.top
+            },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 52, type: WidthType.PERCENTAGE },
+                    borders: noBorders,
+                    children: leftColParagraphs.length ? leftColParagraphs : [new Paragraph({ text: '' })]
+                  }),
+                  new TableCell({
+                    width: { size: 48, type: WidthType.PERCENTAGE },
+                    borders: noBorders,
+                    children: rightColParagraphs.length ? rightColParagraphs : [new Paragraph({ text: '' })]
+                  })
+                ]
+              })
+            ]
+          })
+        );
+        docChildren.push(new Paragraph({ text: '' }));
+        i = j;
+        continue;
+      }
+
+      // 2. Standard 3+ column data table detection
       if (line.segments && line.segments.length >= 2) {
         const tableLines = [line];
         const colCount = line.segments.length;
@@ -390,8 +573,9 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
                         new TextRun({
                           text: cellText,
                           bold: rIdx === 0 || (seg && seg.isBold),
-                          size: Math.max(18, Math.min(28, Math.round((tLine.fontSize || 11) * 2))),
-                          font: 'Segoe UI'
+                          italics: seg && seg.isItalic,
+                          size: Math.max(20, Math.min(28, Math.round((tLine.fontSize || 12) * 2))),
+                          font: 'Times New Roman'
                         })
                       ]
                     })
@@ -414,12 +598,65 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
         }
       }
 
+      // 3. Merge wrapped lines of the same paragraph OR preserve distinct alignment/indentation!
       const text = (line.fullText || '').trim();
       if (text) {
-        totalWords += text.split(/\s+/).filter(Boolean).length;
-        const ptSize = line.fontSize || 11;
+        const ptSize = line.fontSize || 12;
         const isHeading1 = ptSize >= 16.5;
-        const isHeading2 = ptSize >= 13.5 && ptSize < 16.5;
+        const isHeading2 = ptSize >= 14 && ptSize < 16.5;
+        const lineStartX = line.startX || (line.segments && line.segments[0] ? line.segments[0].startX : baseLeftMargin);
+        const lineEndX = line.endX || (line.segments && line.segments.length ? line.segments[line.segments.length - 1].endX : pageW - baseLeftMargin);
+        const lineWidth = Math.max(10, lineEndX - lineStartX);
+
+        // Determine horizontal alignment & indentation from X coordinates
+        let alignment = AlignmentType.LEFT;
+        let indentLeftTwips = 0;
+        const centerOffset = Math.abs((lineStartX + lineEndX) / 2 - pageW / 2);
+
+        if (lineStartX >= pageW * 0.48) {
+          // Right-side signature block or title that wasn't part of a 2-col row
+          indentLeftTwips = Math.round((lineStartX - baseLeftMargin) * 18);
+          alignment = AlignmentType.CENTER;
+        } else if (centerOffset < 28 && lineStartX > baseLeftMargin + 35 && lineWidth < pageW * 0.72) {
+          alignment = AlignmentType.CENTER;
+        } else if (lineStartX > baseLeftMargin + 14) {
+          indentLeftTwips = Math.min(4500, Math.round((lineStartX - baseLeftMargin) * 15));
+        }
+
+        // Group wrapped lines belonging to the same paragraph
+        let combinedText = text;
+        let k = i + 1;
+        while (
+          k < lines.length &&
+          !isHeading1 &&
+          !isHeading2 &&
+          alignment === AlignmentType.LEFT &&
+          lines[k].segments &&
+          lines[k].segments.length === 1
+        ) {
+          const nextLine = lines[k];
+          const nextText = (nextLine.fullText || '').trim();
+          if (!nextText) break;
+          const dy = Math.abs(lines[k - 1].y - nextLine.y);
+          const nextStartX = nextLine.startX || nextLine.segments[0].startX;
+          const prevEndX = lines[k - 1].endX || (lines[k - 1].segments[0] ? lines[k - 1].segments[0].endX : 0);
+
+          // Stop merging if next line starts a new bullet/dash/number item, or vertical gap is large, or previous line didn't reach near right margin
+          if (
+            dy > (ptSize * 1.85) ||
+            /^[-+•*]|\d+[.)]/.test(nextText) ||
+            /^nơi nhận/i.test(nextText) ||
+            prevEndX < pageW * 0.72 ||
+            nextStartX > baseLeftMargin + 30
+          ) {
+            break;
+          }
+          combinedText += ' ' + nextText;
+          k++;
+        }
+
+        totalWords += combinedText.split(/\s+/).filter(Boolean).length;
+        const isJustified = combinedText.length > 95 && alignment === AlignmentType.LEFT;
 
         docChildren.push(
           new Paragraph({
@@ -428,20 +665,26 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
               : isHeading2
               ? HeadingLevel.HEADING_2
               : undefined,
+            alignment: isJustified ? AlignmentType.JUSTIFIED : alignment,
+            indent: indentLeftTwips > 0 ? { firstLine: indentLeftTwips } : undefined,
             spacing: {
-              after: isHeading1 ? 220 : isHeading2 ? 160 : 110,
+              after: isHeading1 ? 200 : isHeading2 ? 150 : 100,
               line: 276
             },
             children: [
               new TextRun({
-                text,
+                text: combinedText,
                 bold: line.isBold || isHeading1 || isHeading2,
-                size: Math.max(20, Math.min(48, Math.round(ptSize * 2))),
-                font: 'Segoe UI'
+                italics: line.isItalic || /^nơi nhận/i.test(combinedText),
+                size: Math.max(22, Math.min(48, Math.round(ptSize * 2))),
+                font: 'Times New Roman'
               })
             ]
           })
         );
+
+        i = k;
+        continue;
       }
 
       i++;
@@ -559,12 +802,372 @@ async function convertImageWithOcr(inputPath, outputPath, options = {}, electron
   }
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getAttr(tagStr, attrName) {
+  const regex = new RegExp(`(?:^|\\s)${attrName}="([^"]*)"`, 'i');
+  const m = tagStr.match(regex);
+  return m ? m[1] : null;
+}
+
+/**
+ * High-Fidelity OpenXML (.docx) -> HTML Layout Renderer
+ * Preserves Word Tab Stops (<w:tab/> -> 2-column left/right split for administrative signatures!),
+ * Paragraph Alignment (center/right/both/left), Left/Right/FirstLine Indentations,
+ * Font Family (Times New Roman/Arial), Font Sizes, Bold/Italic/Underline, and Bordered/Borderless Tables!
+ */
+async function convertDocxXmlToFidelityHtml(docxPath) {
+  const data = fs.readFileSync(docxPath);
+  const zip = await JSZip.loadAsync(data);
+  if (!zip.file('word/document.xml')) return null;
+
+  const docXml = await zip.file('word/document.xml').async('string');
+
+  // Extract body inner XML
+  const bodyMatch = docXml.match(/<w:body[^>]*>([\s\S]*?)<\/w:body>/);
+  const bodyXml = bodyMatch ? bodyMatch[1] : docXml;
+
+  function renderRunXml(rXml) {
+    const rPrMatch = rXml.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/);
+    const rPr = rPrMatch ? rPrMatch[1] : '';
+
+    const isBold = /<w:b(?:\s|\/|>)/.test(rPr) && !/<w:b\s+w:val="(?:0|false)"/.test(rPr);
+    const isItalic = /<w:i(?:\s|\/|>)/.test(rPr) && !/<w:i\s+w:val="(?:0|false)"/.test(rPr);
+    const isUnderline = /<w:u(?:\s|\/|>)/.test(rPr) && !/<w:u\s+w:val="none"/.test(rPr);
+
+    let fontSizePt = null;
+    const szMatch = rPr.match(/<w:sz\s+w:val="(\d+)"/);
+    if (szMatch) {
+      fontSizePt = parseInt(szMatch[1], 10) / 2;
+    }
+
+    let fontFamily = null;
+    const fontMatch = rPr.match(/<w:rFonts[^>]*w:ascii="([^"]+)"/);
+    if (fontMatch) {
+      fontFamily = fontMatch[1];
+    }
+
+    // Tokenize run content: <w:t> (which may also contain literal '\t'!), <w:tab/>, <w:br/>
+    const tokenRegex = /<w:t(?:\s+[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab(?:\s+[^>]*)?\/>|<w:br(?:\s+[^>]*)?\/>|<w:cr(?:\s+[^>]*)?\/>/g;
+    let tok;
+    let pieces = [];
+    while ((tok = tokenRegex.exec(rXml)) !== null) {
+      if (tok[0].startsWith('<w:tab')) {
+        pieces.push({ type: 'tab' });
+      } else if (tok[0].startsWith('<w:br') || tok[0].startsWith('<w:cr')) {
+        pieces.push({ type: 'br' });
+      } else {
+        const rawTxt = tok[1] || '';
+        if (rawTxt.includes('\t')) {
+          const tabParts = rawTxt.split('\t');
+          tabParts.forEach((part, idx) => {
+            if (part) pieces.push({ type: 'text', text: part });
+            if (idx < tabParts.length - 1) pieces.push({ type: 'tab' });
+          });
+        } else {
+          pieces.push({ type: 'text', text: rawTxt });
+        }
+      }
+    }
+
+    const styles = [];
+    if (isBold) styles.push('font-weight:700');
+    if (isItalic) styles.push('font-style:italic');
+    if (isUnderline) styles.push('text-decoration:underline');
+    if (fontSizePt) styles.push(`font-size:${fontSizePt}pt`);
+    if (fontFamily) styles.push(`font-family:'${fontFamily}', 'Times New Roman', serif`);
+
+    const styleAttr = styles.length ? ` style="${styles.join(';')}"` : '';
+
+    return pieces.map(p => {
+      if (p.type === 'tab') {
+        return { isTab: true, html: '<span class="docx-tab"></span>' };
+      }
+      if (p.type === 'br') {
+        return { isTab: false, html: '<br/>' };
+      }
+      const txt = escapeHtml(p.text);
+      return {
+        isTab: false,
+        rawText: p.text,
+        html: styleAttr ? `<span${styleAttr}>${txt}</span>` : txt
+      };
+    });
+  }
+
+  function parseParagraphInfo(pXml) {
+    const pPrMatch = pXml.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/);
+    const pPr = pPrMatch ? pPrMatch[1] : '';
+
+    let align = 'left';
+    const jcMatch = pPr.match(/<w:jc\s+w:val="([^"]+)"/);
+    if (jcMatch) {
+      const val = jcMatch[1];
+      if (val === 'center') align = 'center';
+      else if (val === 'right' || val === 'end') align = 'right';
+      else if (val === 'both' || val === 'distribute') align = 'justify';
+    }
+
+    let indentLeftPt = 0;
+    let firstLinePt = 0;
+    let hangingPt = 0;
+    const indMatch = pPr.match(/<w:ind\s+([^>]+)\/>/);
+    if (indMatch) {
+      const attrs = indMatch[1];
+      const leftVal = getAttr(attrs, 'w:left') || getAttr(attrs, 'w:start');
+      const firstLineVal = getAttr(attrs, 'w:firstLine');
+      const hangingVal = getAttr(attrs, 'w:hanging');
+      if (leftVal) indentLeftPt = Math.round(parseInt(leftVal, 10) / 20);
+      if (firstLineVal) firstLinePt = Math.round(parseInt(firstLineVal, 10) / 20);
+      if (hangingVal) hangingPt = Math.round(parseInt(hangingVal, 10) / 20);
+    }
+
+    let spaceBeforePt = 0;
+    let spaceAfterPt = 4;
+    const spacingMatch = pPr.match(/<w:spacing\s+([^>]+)\/>/);
+    if (spacingMatch) {
+      const attrs = spacingMatch[1];
+      const bef = getAttr(attrs, 'w:before');
+      const aft = getAttr(attrs, 'w:after');
+      if (bef) spaceBeforePt = Math.min(36, Math.round(parseInt(bef, 10) / 20));
+      if (aft) spaceAfterPt = Math.min(36, Math.round(parseInt(aft, 10) / 20));
+    }
+
+    // Extract runs
+    const runRegex = /<w:r(?:\s+[^>]*)?>([\s\S]*?)<\/w:r>/g;
+    let rMatch;
+    const tokens = [];
+    while ((rMatch = runRegex.exec(pXml)) !== null) {
+      const runPieces = renderRunXml(rMatch[1]);
+      tokens.push(...runPieces);
+    }
+
+    // Group tokens separated by tabs into columns!
+    // (In Vietnamese documents, "Nơi nhận: [TAB] KT. TRƯỞNG PHÒNG" or "[TAB][TAB] Phạm Sỹ Hải" uses tabs to position the right signature block!)
+    const tabSegments = [];
+    let currentHtml = '';
+    let currentRaw = '';
+    let leadingTabs = 0;
+    let seenNonTab = false;
+
+    for (const t of tokens) {
+      if (t.isTab) {
+        if (!seenNonTab) {
+          leadingTabs++;
+        } else {
+          if (currentHtml.trim()) {
+            tabSegments.push({ html: currentHtml, raw: currentRaw.trim() });
+            currentHtml = '';
+            currentRaw = '';
+          }
+        }
+      } else {
+        seenNonTab = true;
+        currentHtml += t.html;
+        currentRaw += t.rawText || '';
+      }
+    }
+    if (currentHtml.trim()) {
+      tabSegments.push({ html: currentHtml, raw: currentRaw.trim() });
+    }
+
+    // Detect if a single paragraph uses multiple spaces (8+ spaces) to separate left & right signature columns
+    if (tabSegments.length === 1 && /\s{8,}/.test(tabSegments[0].raw)) {
+      const parts = tabSegments[0].raw.split(/\s{8,}/).filter(Boolean);
+      if (parts.length === 2) {
+        // Split into 2 segments
+        const splitHtml = tabSegments[0].html.split(/\s{8,}/);
+        if (splitHtml.length >= 2) {
+          return {
+            align,
+            indentLeftPt,
+            firstLinePt,
+            hangingPt,
+            spaceBeforePt,
+            spaceAfterPt,
+            leadingTabs,
+            isTwoColumnRow: true,
+            leftHtml: splitHtml[0],
+            rightHtml: splitHtml.slice(1).join(' ')
+          };
+        }
+      }
+    }
+
+    const isTwoColumnRow = tabSegments.length >= 2;
+    const isRightColumnOnly =
+      !isTwoColumnRow &&
+      tabSegments.length === 1 &&
+      (leadingTabs >= 2 || indentLeftPt >= 160 || (leadingTabs === 1 && indentLeftPt >= 90));
+
+    return {
+      align,
+      indentLeftPt,
+      firstLinePt,
+      hangingPt,
+      spaceBeforePt,
+      spaceAfterPt,
+      leadingTabs,
+      isTwoColumnRow,
+      isRightColumnOnly,
+      leftHtml: isTwoColumnRow ? tabSegments[0].html : (!isRightColumnOnly && tabSegments[0] ? tabSegments[0].html : ''),
+      rightHtml: isTwoColumnRow
+        ? tabSegments.slice(1).map(s => s.html).join(' &nbsp; ')
+        : (isRightColumnOnly && tabSegments[0] ? tabSegments[0].html : ''),
+      fullHtml: tabSegments.map(s => s.html).join('&emsp;&emsp;'),
+      rawText: tabSegments.map(s => s.raw).join(' ').trim()
+    };
+  }
+
+  function renderTableXml(tblXml) {
+    // Check if table has visible borders in tblPr
+    const hasNoBorder = /<w:tblBorders>[\s\S]*?<w:top\s+w:val="(?:none|nil)"/i.test(tblXml);
+    const borderClass = hasNoBorder ? ' class="borderless-table"' : '';
+
+    const trRegex = /<w:tr(?:\s+[^>]*)?>([\s\S]*?)<\/w:tr>/g;
+    let trMatch;
+    const rowsHtml = [];
+
+    while ((trMatch = trRegex.exec(tblXml)) !== null) {
+      const trContent = trMatch[1];
+      const tcRegex = /<w:tc(?:\s+[^>]*)?>([\s\S]*?)<\/w:tc>/g;
+      let tcMatch;
+      const cellsHtml = [];
+
+      while ((tcMatch = tcRegex.exec(trContent)) !== null) {
+        const tcContent = tcMatch[1];
+        const cellNoBorder = /<w:tcBorders>[\s\S]*?<w:top\s+w:val="(?:none|nil)"/i.test(tcContent);
+        const cellStyle = hasNoBorder || cellNoBorder ? ' style="border:none;padding:2pt 6pt;"' : '';
+
+        const pRegex = /<w:p(?:\s+[^>]*)?>([\s\S]*?)<\/w:p>/g;
+        let pMatch;
+        const cellParas = [];
+        while ((pMatch = pRegex.exec(tcContent)) !== null) {
+          const pInfo = parseParagraphInfo(pMatch[1]);
+          const pStyle = `text-align:${pInfo.align};margin:${pInfo.spaceBeforePt}pt 0 ${pInfo.spaceAfterPt}pt 0;`;
+          cellParas.push(`<p style="${pStyle}">${pInfo.fullHtml || '&nbsp;'}</p>`);
+        }
+        cellsHtml.push(`<td${cellStyle}>${cellParas.join('')}</td>`);
+      }
+      rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`);
+    }
+
+    return `<table${borderClass}>${rowsHtml.join('')}</table>`;
+  }
+
+  // Parse top-level elements (<w:p> and <w:tbl>) in document order
+  const topBlocks = [];
+  const blockRegex = /<w:tbl(?:\s+[^>]*)?>[\s\S]*?<\/w:tbl>|<w:p(?:\s+[^>]*)?>([\s\S]*?)<\/w:p>/g;
+  let bMatch;
+  while ((bMatch = blockRegex.exec(bodyXml)) !== null) {
+    if (bMatch[0].startsWith('<w:tbl')) {
+      topBlocks.push({ type: 'table', html: renderTableXml(bMatch[0]) });
+    } else {
+      topBlocks.push({ type: 'para', info: parseParagraphInfo(bMatch[1]) });
+    }
+  }
+
+  // Group consecutive 2-column / signature tab-stop paragraphs into a clean 2-column borderless layout table!
+  const htmlOut = [];
+  let idx = 0;
+  while (idx < topBlocks.length) {
+    const blk = topBlocks[idx];
+    if (blk.type === 'table') {
+      htmlOut.push(blk.html);
+      idx++;
+      continue;
+    }
+
+    const pInfo = blk.info;
+    if (pInfo.isTwoColumnRow) {
+      const leftColLines = [];
+      const rightColLines = [];
+      let j = idx;
+
+      while (j < topBlocks.length && topBlocks[j].type === 'para') {
+        const cur = topBlocks[j].info;
+        if (cur.isTwoColumnRow) {
+          if (cur.leftHtml) leftColLines.push(`<p style="margin:2pt 0;text-align:left;">${cur.leftHtml}</p>`);
+          if (cur.rightHtml) rightColLines.push(`<p style="margin:2pt 0;text-align:center;">${cur.rightHtml}</p>`);
+          j++;
+        } else if (cur.isRightColumnOnly) {
+          rightColLines.push(`<p style="margin:6pt 0 2pt 0;text-align:center;">${cur.rightHtml}</p>`);
+          j++;
+        } else if (!cur.rawText) {
+          // Blank line inside signature block -> adds vertical spacing for signature stamp!
+          rightColLines.push(`<p style="margin:6pt 0;">&nbsp;</p>`);
+          j++;
+        } else if (cur.rawText.length < 68 && (/^[-+•*]/.test(cur.rawText) || /^lưu:/i.test(cur.rawText))) {
+          // Left column recipient item ("- Các Khoa, Phòng...", "- Lưu: TTPC.")
+          leftColLines.push(`<p style="margin:2pt 0;text-align:left;">${cur.fullHtml}</p>`);
+          j++;
+        } else if (j > idx && cur.rawText.length < 38 && rightColLines.length > 0) {
+          // Likely the signer's full name ("Phạm Sỹ Hải") at the bottom of the signature block!
+          rightColLines.push(`<p style="margin:14pt 0 2pt 0;text-align:center;font-weight:700;">${cur.fullHtml}</p>`);
+          j++;
+        } else {
+          break;
+        }
+      }
+
+      htmlOut.push(`
+        <table class="borderless-table" style="width:100%;margin-top:8pt;border:none;">
+          <tr>
+            <td style="width:52%;border:none;vertical-align:top;padding:0 8pt 0 0;">${leftColLines.join('')}</td>
+            <td style="width:48%;border:none;vertical-align:top;text-align:center;padding:0;">${rightColLines.join('')}</td>
+          </tr>
+        </table>
+      `);
+      idx = j;
+      continue;
+    }
+
+    // Standard single-column paragraph with exact alignment & indentation preserved
+    if (!pInfo.rawText) {
+      htmlOut.push('<p style="margin:4pt 0;">&nbsp;</p>');
+    } else {
+      const styles = [
+        `text-align:${pInfo.align}`,
+        `margin:${pInfo.spaceBeforePt}pt 0 ${pInfo.spaceAfterPt}pt 0`
+      ];
+      if (pInfo.indentLeftPt > 0) {
+        styles.push(`margin-left:${pInfo.indentLeftPt}pt`);
+      }
+      if (pInfo.firstLinePt > 0) {
+        styles.push(`text-indent:${pInfo.firstLinePt}pt`);
+      } else if (pInfo.hangingPt > 0) {
+        styles.push(`text-indent:-${pInfo.hangingPt}pt`);
+      } else if (pInfo.leadingTabs > 0) {
+        styles.push(`text-indent:${pInfo.leadingTabs * 24}pt`);
+      }
+      htmlOut.push(`<p style="${styles.join(';')}">${pInfo.fullHtml}</p>`);
+    }
+    idx++;
+  }
+
+  return htmlOut.join('\n');
+}
+
 /**
  * 2. Convert Word (.docx) -> PDF
  */
 async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPrintHtmlToPdf = null) {
-  const result = await mammoth.convertToHtml({ path: inputPath });
-  const bodyHtml = result.value || '<p></p>';
+  let bodyHtml = null;
+  try {
+    bodyHtml = await convertDocxXmlToFidelityHtml(inputPath);
+  } catch (e) {
+    bodyHtml = null;
+  }
+  if (!bodyHtml) {
+    const result = await mammoth.convertToHtml({ path: inputPath });
+    bodyHtml = result.value || '<p></p>';
+  }
 
   if (typeof electronPrintHtmlToPdf === 'function') {
     const styledHtml = `<!DOCTYPE html>
@@ -574,31 +1177,38 @@ async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPri
   <style>
     @page {
       size: A4;
-      margin: 20mm 18mm 20mm 18mm;
+      margin: 20mm 18mm 20mm 22mm;
     }
     body {
-      font-family: 'Segoe UI', Arial, 'Times New Roman', sans-serif;
-      font-size: 11.5pt;
-      line-height: 1.55;
-      color: #111827;
+      font-family: 'Times New Roman', 'Segoe UI', Arial, serif;
+      font-size: 12.5pt;
+      line-height: 1.45;
+      color: #000000;
       margin: 0;
       padding: 0;
     }
-    h1 { font-size: 20pt; font-weight: 700; margin: 14pt 0 8pt 0; color: #0f172a; }
-    h2 { font-size: 15pt; font-weight: 700; margin: 12pt 0 6pt 0; color: #1e293b; }
-    h3 { font-size: 13pt; font-weight: 600; margin: 10pt 0 4pt 0; color: #334155; }
-    p { margin: 0 0 8pt 0; text-align: justify; }
+    h1 { font-size: 16pt; font-weight: 700; margin: 10pt 0 6pt 0; }
+    h2 { font-size: 14pt; font-weight: 700; margin: 8pt 0 4pt 0; }
+    h3 { font-size: 13pt; font-weight: 700; margin: 6pt 0 4pt 0; }
+    p { margin: 0 0 5pt 0; }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin: 10pt 0;
-      font-size: 10.5pt;
+      margin: 8pt 0;
+      font-size: 12pt;
     }
     th, td {
-      border: 1px solid #cbd5e1;
-      padding: 6pt 8pt;
+      border: 1px solid #64748b;
+      padding: 5pt 7pt;
       text-align: left;
       vertical-align: top;
+    }
+    table.borderless-table,
+    table.borderless-table tr,
+    table.borderless-table td,
+    table.borderless-table th {
+      border: none !important;
+      background: transparent !important;
     }
     th {
       background-color: #f8fafc;
@@ -609,7 +1219,7 @@ async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPri
       height: auto;
     }
     ul, ol {
-      margin: 0 0 8pt 18pt;
+      margin: 0 0 6pt 20pt;
     }
   </style>
 </head>
