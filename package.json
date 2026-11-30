@@ -63,16 +63,17 @@
       "artifactName": "${productName}-Portable-${version}.${ext}"
     },
     "appx": {
-      "identityName": "PrivateDocStudio.PrivateDocStudioPro",
-      "publisher": "CN=PrivateDocStudio",
-      "publisherDisplayName": "PrivateDoc Studio",
+      "identityName": "giabaonguyen.PrivateDocStudioPro",
+      "publisher": "CN=7ABB0CBD-E422-4D15-877D-95644C0E9E8A",
+      "publisherDisplayName": "giabaonguyen",
       "applicationId": "PrivateDocStudioPro",
       "backgroundColor": "#0b0f19",
-      "displayName": "PrivateDoc Studio Pro - 100% Offline PDF & Word Converter",
+      "displayName": "PrivateDoc Studio Pro",
       "languages": [
         "vi-VN",
         "en-US"
-      ]
+      ],
+      "artifactName": "PrivateDoc-Studio-Pro-${version}.${ext}"
     }
   },
   "dependencies": {
