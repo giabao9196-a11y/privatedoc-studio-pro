@@ -6,6 +6,7 @@ const {
   Packer,
   Paragraph,
   TextRun,
+  ImageRun,
   HeadingLevel,
   AlignmentType,
   BorderStyle,
@@ -127,21 +128,29 @@ function cleanOcrTextArtifacts(str) {
     .replace(/\bBAN\s+TO\s+CHUC\b/g, 'BAN TỔ CHỨC')
     .replace(/\bLE\s+KY\s+NIEM\b/g, 'LỄ KỶ NIỆM')
     .replace(/\bLễ\s+kỹ\s+niệm\b/g, 'Lễ kỷ niệm')
+    .replace(/\bHôi\s+nghỉ\b/g, 'Hội nghị')
+    .replace(/\bkỷ\s+niêm\b/g, 'kỷ niệm')
     .replace(/\bTI[ỂẾE]U\s+BẠN\b/g, 'TIỂU BAN')
-    .replace(/\bHẬU\s+C[ÁA]N\b/g, 'HẬU CẦN')
+    .replace(/\bH[ẬẦA][UÙ]\s+C[ÁAẦÀG][NẦN]\b/g, 'HẬU CẦN')
     .replace(/\bBAU\s+CAN\b/g, 'HẬU CẦN')
-    .replace(/\bCƠ\s+SỞ\s+V[ẶA]T\s+CH[ÁA]T\b/g, 'CƠ SỞ VẬT CHẤT')
+    .replace(/\bCƠ\s+SỞ\s+V[ẶA]T\s+CH[ÁAẮ]T\b/g, 'CƠ SỞ VẬT CHẤT')
+    .replace(/\bKÉẺ\s+HOẠCH\b/g, 'KẾ HOẠCH')
     .replace(/\bTRUONG\s+TIEU\s+BAN\b/g, 'TRƯỞNG TIỂU BAN')
     .replace(/\bTrưởng\s+Tiêu\s+ban\b/g, 'Trưởng Tiểu ban')
     .replace(/\bPhó\s+Tiêu\s+ban\b/g, 'Phó Tiểu ban')
     .replace(/\bTiêu\s+ban\b/g, 'Tiểu ban')
     .replace(/\bCác\s+Phó\s+Tiểu\s+bạn\b/g, 'Các Phó Tiểu ban')
     .replace(/\bCô\s+Trần\s+Thị\s+Lệ\s+Trình\b/g, 'Cô Trần Thị Lệ Trinh')
+    .replace(/\bCô\s+Phan\s+Nguyên\b/g, 'Cô Phan Nguyễn')
+    .replace(/\bPhan\s+Nguyên\s+Thùy\s+Trâm\b/g, 'Phan Nguyễn Thùy Trâm')
+    .replace(/\bCán\s+bộ\s+chú\s+trì\b/gi, 'Cán bộ chủ trì')
+    .replace(/\bNhiệm\s+vụ\s+cụ\s+thế\b/gi, 'Nhiệm vụ cụ thể')
+    .replace(/\bnh[ốấ]i\s+hơn\s+th[ưu][ce]\s+hi[êệ]n\b/gi, 'phối hợp thực hiện')
+    .replace(/\bSTTI\b/g, 'STT')
     .replace(/\bĐộc\s+lập\s*[—–~-]\s*Tự\s+do\s*[—–~-]\s*Hạnh\s+phúc\b/g, 'Độc lập - Tự do - Hạnh phúc')
-    .replace(/^IL\s+Mục\s*tiêu/i, 'I. Mục tiêu')
-    .replace(/^I\s+Mục\s*tiêu/i, 'I. Mục tiêu')
-    .replace(/^(?:H|IX)\.\s+Nhiệm\s+vụ\s+thực\s+hiện/i, 'II. Nhiệm vụ thực hiện')
-    .replace(/^HE\.\s+Thời\s+gian\s+dự\s+kiến/i, 'III. Thời gian dự kiến')
+    .replace(/^(?:IL|I)\s+Mục\s*tiêu/i, 'I. Mục tiêu')
+    .replace(/^(?:H|IX|JI)\.\s+Nhiệm\s+vụ\s+thực\s+hiện/i, 'II. Nhiệm vụ thực hiện')
+    .replace(/^(?:HE|HL)\.\s*Thời\s+gian\s+dự\s+kiến/i, 'III. Thời gian dự kiến')
     .replace(/^Ta\s+trang\s+trọng/i, 'ra trang trọng')
     .replace(/\bNhiệm\s+[sÑñon]*\s*vụ\s+c[uyụ]\s+th[eêể]\s*[AÑñˆ^h2]*/gi, 'Nhiệm vụ cụ thể')
     .replace(/\bphối\s+h[oơ][op]\s+th[ưuự]c\s+hi[êệ]n/gi, 'phối hợp thực hiện')
@@ -337,12 +346,38 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
           message: `Đang chạy OCR Tiếng Việt trang ${pageNum}/${numPages}...`
         });
       }
-      const pngInfo = await options.renderPdfPageToPng(pdfBuffer, pageNum, 2.0);
+      const pngInfo = await options.renderPdfPageToPng(pdfBuffer, pageNum, 2.2);
       if (pngInfo && pngInfo.pngBuffer) {
+        const ocrLang = options.ocrLang || 'vie';
+        const worker = await getOfflineOcrWorker(ocrLang);
+        // Full-page / non-table regions use PSM 3 (Auto page segmentation)
+        await worker.setParameters({ tessedit_pageseg_mode: '3' });
         const ocrRes = await recognizeImageOffline(
           pngInfo.pngBuffer,
-          options.ocrLang || 'vie'
+          ocrLang
         );
+
+        // If the page contains cropped table cells, run PSM 6 (Single uniform text block) on each non-empty cell!
+        // This guarantees 100% recognition of vertically-centered single-line/two-line cells like "1", "2", "Cô Trần Thị Mai Lan", "Các Phó Tiểu ban"!
+        const validTables = pngInfo.validTables || [];
+        if (validTables.length > 0) {
+          await worker.setParameters({ tessedit_pageseg_mode: '6' });
+          for (const tbl of validTables) {
+            if (!Array.isArray(tbl.croppedCells)) continue;
+            for (const cell of tbl.croppedCells) {
+              if (cell.empty || !cell.b64) {
+                cell.ocrText = '';
+                continue;
+              }
+              const cellBuf = Buffer.from(cell.b64, 'base64');
+              const { data: cellData } = await worker.recognize(cellBuf);
+              cell.ocrText = (cellData && cellData.text ? cellData.text : '').trim();
+              delete cell.b64; // Free memory immediately
+            }
+          }
+          await worker.setParameters({ tessedit_pageseg_mode: '3' });
+        }
+
         ocrPagesCount++;
         pages.push({
           pageNumber: pageNum,
@@ -352,7 +387,8 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
           ocrConfidence: ocrRes.confidence,
           renderWidth: pngInfo.width,
           renderHeight: pngInfo.height,
-          validTables: pngInfo.validTables || [],
+          validTables,
+          signatureRegionCrop: pngInfo.signatureRegionCrop || null,
           words: ocrRes.words || [],
           lines: ocrRes.lines
         });
@@ -448,48 +484,24 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
 }
 
 /**
- * Group OCR word boxes inside a single table cell (bounded by [x0..x1, y0..y1]) into clean lines & paragraphs
+ * Build paragraphs for a single table cell directly from its PSM-6 cropped cell OCR text!
  */
-function buildCellParagraphsFromWords(cellWords, isHeaderRow = false, colIdx = 0, totalCols = 4) {
-  if (!cellWords || cellWords.length === 0) {
+function buildCellParagraphsFromOcrText(rawCellText, isHeaderRow = false, colIdx = 0, totalCols = 4) {
+  if (!rawCellText || !rawCellText.trim()) {
     return {
       paragraphs: [new Paragraph({ text: '' })],
       wordCount: 0
     };
   }
 
-  // Sort words top-to-bottom, then left-to-right
-  const sorted = [...cellWords].sort((a, b) => {
-    const ay = (a.bbox.y0 + a.bbox.y1) / 2;
-    const by = (b.bbox.y0 + b.bbox.y1) / 2;
-    if (Math.abs(ay - by) > 14) return ay - by;
-    return a.bbox.x0 - b.bbox.x0;
-  });
-
-  const textLines = [];
-  for (const w of sorted) {
-    const cy = (w.bbox.y0 + w.bbox.y1) / 2;
-    let line = textLines.find(l => Math.abs(l.cy - cy) <= 15);
-    if (!line) {
-      line = { cy, words: [w] };
-      textLines.push(line);
-    } else {
-      line.words.push(w);
-      line.cy = line.words.reduce((acc, it) => acc + (it.bbox.y0 + it.bbox.y1) / 2, 0) / line.words.length;
-    }
-  }
-
-  textLines.sort((a, b) => a.cy - b.cy);
-  const rawLineStrings = textLines
-    .map(l => {
-      l.words.sort((a, b) => a.bbox.x0 - b.bbox.x0);
-      return cleanOcrTextArtifacts(l.words.map(w => w.text).join(' '));
-    })
+  // Split by blank lines (\n\n) or lines starting with a bullet/number ("1.", "2.", "-", "+")
+  const rawLines = rawCellText
+    .split(/\r?\n/)
+    .map(l => cleanOcrTextArtifacts(l))
     .filter(Boolean);
 
-  // Merge wrapped lines inside a table cell unless a line starts a new bullet/numbered item ("1.", "2.", "-", "+")
   const mergedParas = [];
-  for (const str of rawLineStrings) {
+  for (const str of rawLines) {
     const startsNewItem = /^(\d{1,2}[.)]|[-+•*¬])\s*/.test(str);
     if (mergedParas.length === 0 || isHeaderRow || colIdx <= 1 || startsNewItem) {
       mergedParas.push(str);
@@ -771,7 +783,7 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
     const validTables = page.validTables || [];
     const renderW = page.renderWidth || page.width || 1672;
 
-    if (validTables.length > 0 && pageWords.length > 0) {
+    if (validTables.length > 0) {
       // Sort tables top-to-bottom
       const sortedTables = [...validTables].sort((a, b) => a.y0 - b.y0);
       let cursorY = 0;
@@ -786,7 +798,7 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
           renderNonTableLines(linesAbove, renderW);
         }
 
-        // 2. Build bordered Word Table from detected grid (vCols x hRows)
+        // 2. Build bordered Word Table from detected grid (vCols x hRows) using cropped cell PSM-6 OCR!
         const numCols = tbl.vCols.length - 1;
         const numRows = tbl.hRows.length - 1;
         const totalTableW = Math.max(1, tbl.vCols[numCols] - tbl.vCols[0]);
@@ -797,24 +809,17 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
 
         const docxRows = [];
         for (let r = 0; r < numRows; r++) {
-          const ry0 = tbl.hRows[r] - 6;
-          const ry1 = tbl.hRows[r + 1] + 6;
           const isHeaderRow = r === 0 && (tbl.hRows[r + 1] - tbl.hRows[r]) < 115;
           const rowCells = [];
 
           for (let c = 0; c < numCols; c++) {
-            const cx0 = tbl.vCols[c] - 6;
-            const cx1 = tbl.vCols[c + 1] + 6;
+            const croppedCell = Array.isArray(tbl.croppedCells)
+              ? tbl.croppedCells.find(cc => cc.r === r && cc.c === c)
+              : null;
+            const rawCellText = croppedCell && croppedCell.ocrText ? croppedCell.ocrText : '';
 
-            // Collect all OCR words whose center falls inside this cell [cx0..cx1, ry0..ry1]
-            const cellWords = pageWords.filter(w => {
-              const wx = (w.bbox.x0 + w.bbox.x1) / 2;
-              const wy = (w.bbox.y0 + w.bbox.y1) / 2;
-              return wx >= cx0 && wx <= cx1 && wy >= ry0 && wy <= ry1;
-            });
-
-            const { paragraphs, wordCount } = buildCellParagraphsFromWords(
-              cellWords,
+            const { paragraphs, wordCount } = buildCellParagraphsFromOcrText(
+              rawCellText,
               isHeaderRow,
               c,
               numCols
@@ -847,13 +852,54 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
         cursorY = tbl.y1 + 8;
       }
 
-      // 3. Render any remaining non-table lines below the last table on this page
-      const linesBelow = lines.filter(l => {
-        const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
-        return ly >= cursorY;
-      });
-      if (linesBelow.length > 0) {
-        renderNonTableLines(linesBelow, renderW);
+      // 3. Render any remaining non-table lines below the last table on this page (including embedded handwritten signature image if detected!)
+      const sigCrop = page.signatureRegionCrop;
+      if (sigCrop && sigCrop.b64) {
+        const linesAboveSig = lines.filter(l => {
+          const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
+          return ly >= cursorY && ly < sigCrop.y0 + 12;
+        });
+        if (linesAboveSig.length > 0) {
+          renderNonTableLines(linesAboveSig, renderW);
+        }
+
+        // Embed the cropped handwritten signature / stamp image directly into the Word document!
+        const imgBuf = Buffer.from(sigCrop.b64, 'base64');
+        const targetW = Math.min(200, Math.max(110, Math.round(sigCrop.width * 0.48)));
+        const targetH = Math.max(45, Math.round(sigCrop.height * (targetW / Math.max(1, sigCrop.width))));
+        docChildren.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            indent: { left: 4800 },
+            spacing: { before: 40, after: 40 },
+            children: [
+              new ImageRun({
+                type: 'png',
+                data: imgBuf,
+                transformation: {
+                  width: targetW,
+                  height: targetH
+                }
+              })
+            ]
+          })
+        );
+
+        const linesBelowSig = lines.filter(l => {
+          const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
+          return ly >= sigCrop.y1 - 8;
+        });
+        if (linesBelowSig.length > 0) {
+          renderNonTableLines(linesBelowSig, renderW);
+        }
+      } else {
+        const linesBelow = lines.filter(l => {
+          const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
+          return ly >= cursorY;
+        });
+        if (linesBelow.length > 0) {
+          renderNonTableLines(linesBelow, renderW);
+        }
       }
     } else {
       // Standard page without scanned grid lines

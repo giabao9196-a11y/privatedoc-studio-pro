@@ -1,7 +1,7 @@
 {
   "name": "privatedoc-studio-pro",
   "productName": "PrivateDoc Studio Pro",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "100% Offline PDF to Word & Word to PDF Converter with Smart Redaction & Privacy Shield",
   "main": "src/main.js",
   "scripts": {
@@ -26,7 +26,7 @@
     "appId": "com.privatedocstudio.pro",
     "productName": "PrivateDoc Studio Pro",
     "directories": {
-      "output": "dist-v2.0.6"
+      "output": "dist-v2.0.7"
     },
     "files": [
       "src/**/*",

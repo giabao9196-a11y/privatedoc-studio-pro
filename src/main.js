@@ -293,12 +293,143 @@ window.renderPageNow = async function() {
       }
 
       if (hRows.length >= 2) {
+        const rows = hRows.map(r => r.y);
+        const vCols = blk.vCols;
+        const cellC = document.createElement('canvas');
+        const cellCtx = cellC.getContext('2d');
+        const croppedCells = [];
+
+        for (let r = 0; r < rows.length - 1; r++) {
+          for (let c = 0; c < vCols.length - 1; c++) {
+            const cx = vCols[c] + 9;
+            const cy = rows[r] + 8;
+            const cw = Math.max(10, (vCols[c + 1] - vCols[c]) - 18);
+            const ch = Math.max(10, (rows[r + 1] - rows[r]) - 16);
+
+            // Check if cell has any dark ink pixels at all (skip empty cells instantly without running OCR!)
+            let darkPixels = 0;
+            for (let py = cy + 3; py < cy + ch - 3; py += 2) {
+              for (let px = cx + 3; px < cx + cw - 3; px += 2) {
+                if (isDark(px, py)) darkPixels++;
+              }
+            }
+            if (darkPixels < 10) {
+              croppedCells.push({ r, c, empty: true });
+              continue;
+            }
+
+            cellC.width = cw + 32;
+            cellC.height = ch + 32;
+            cellCtx.fillStyle = '#ffffff';
+            cellCtx.fillRect(0, 0, cellC.width, cellC.height);
+            cellCtx.drawImage(canvas, cx, cy, cw, ch, 16, 16, cw, ch);
+            croppedCells.push({
+              r,
+              c,
+              empty: false,
+              b64: cellC.toDataURL('image/png').split(',')[1]
+            });
+          }
+        }
+
         validTables.push({
-          y0: hRows[0].y,
-          y1: hRows[hRows.length - 1].y,
-          vCols: blk.vCols,
-          hRows: hRows.map(r => r.y)
+          y0: rows[0],
+          y1: rows[rows.length - 1],
+          vCols,
+          hRows: rows,
+          croppedCells
         });
+      }
+    }
+
+    // Helper to crop a region (x, y, w, h) from the unmasked canvas into a PNG base64 string!
+    const tmpCropC = document.createElement('canvas');
+    const tmpCropCtx = tmpCropC.getContext('2d');
+    const cropRegionToB64 = (rx, ry, rw, rh) => {
+      const x0 = Math.max(0, Math.round(rx));
+      const y0 = Math.max(0, Math.round(ry));
+      const w0 = Math.max(16, Math.min(W - x0, Math.round(rw)));
+      const h0 = Math.max(16, Math.min(H - y0, Math.round(rh)));
+      tmpCropC.width = w0;
+      tmpCropC.height = h0;
+      tmpCropCtx.fillStyle = '#ffffff';
+      tmpCropCtx.fillRect(0, 0, w0, h0);
+      tmpCropCtx.drawImage(canvas, x0, y0, w0, h0, 0, 0, w0, h0);
+      return {
+        b64: tmpCropC.toDataURL('image/png').split(',')[1],
+        width: w0,
+        height: h0
+      };
+    };
+
+    // Detect if there is a handwritten signature / seal area below the last table (in the right half of the page)
+    // Furthermore, scan horizontal projection profiles in that right half to find the exact Y band of the handwritten signature (between the printed title above and printed signer name below!)
+    let signatureRegionCrop = null;
+    if (validTables.length > 0) {
+      const lastTbl = validTables[validTables.length - 1];
+      if (H - lastTbl.y1 > 180) {
+        const sigX = Math.round(W * 0.45);
+        const sigYStart = lastTbl.y1 + 15;
+        const sigW = W - sigX - 40;
+
+        // Find horizontal ink bands (rows with dark pixels) in the right half below the table
+        const bands = [];
+        let curBand = null;
+        for (let y = sigYStart; y < H - 20; y++) {
+          let rowInk = 0;
+          let minX = W, maxX = 0;
+          for (let x = sigX; x < W - 30; x += 2) {
+            if (isDark(x, y)) {
+              rowInk++;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+            }
+          }
+          if (rowInk >= 2) {
+            if (!curBand) {
+              curBand = { y0: y, y1: y, minX, maxX };
+            } else {
+              curBand.y1 = y;
+              if (minX < curBand.minX) curBand.minX = minX;
+              if (maxX > curBand.maxX) curBand.maxX = maxX;
+            }
+          } else if (curBand && y - curBand.y1 > 6) {
+            bands.push(curBand);
+            curBand = null;
+          }
+        }
+        if (curBand) bands.push(curBand);
+
+        // Handwritten signatures have height >= 68px (whereas 1-2 lines of printed text are 20-58px tall)
+        const handBand = bands.find(b => (b.y1 - b.y0) >= 68);
+        if (handBand) {
+          const pad = 8;
+          const cx = Math.max(sigX, handBand.minX - pad * 2);
+          const cy = Math.max(sigYStart, handBand.y0 - pad);
+          const cw = Math.min(W - cx - 10, (handBand.maxX - handBand.minX) + pad * 4);
+          const ch = (handBand.y1 - handBand.y0) + pad * 2;
+          signatureRegionCrop = {
+            y0: cy,
+            y1: cy + ch,
+            ...cropRegionToB64(cx, cy, cw, ch)
+          };
+          // Erase the handwritten signature region from the main canvas so full-page OCR never turns the signature ink into garbage text like "J (/LNHG"!
+          context.fillStyle = '#ffffff';
+          context.fillRect(cx, cy, cw, ch);
+        }
+      }
+    }
+
+    // If tables exist on this page, mask out the table regions on the main canvas so full-page OCR only needs to read headers/titles/signatures outside tables!
+    if (validTables.length > 0) {
+      context.fillStyle = '#ffffff';
+      for (const tbl of validTables) {
+        context.fillRect(
+          Math.max(0, tbl.vCols[0] - 8),
+          Math.max(0, tbl.y0 - 8),
+          Math.min(W, tbl.vCols[tbl.vCols.length - 1] - tbl.vCols[0] + 16),
+          Math.min(H, tbl.y1 - tbl.y0 + 16)
+        );
       }
     }
 
@@ -307,7 +438,8 @@ window.renderPageNow = async function() {
       dataUrl: canvas.toDataURL('image/png'),
       width: W,
       height: H,
-      validTables
+      validTables,
+      signatureRegionCrop
     };
   } catch (err) {
     return { ok: false, error: err ? (err.message || String(err)) : 'Unknown render error' };
@@ -342,7 +474,8 @@ window.renderPageNow = async function() {
       pngBuffer: Buffer.from(base64Data, 'base64'),
       width: res.width,
       height: res.height,
-      validTables: res.validTables || []
+      validTables: res.validTables || [],
+      signatureRegionCrop: res.signatureRegionCrop || null
     };
   } finally {
     if (!win.isDestroyed()) win.destroy();
