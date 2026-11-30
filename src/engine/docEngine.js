@@ -69,7 +69,7 @@ function getLocalTessdataDir() {
     path.join(__dirname, '..', '..', 'src', 'tessdata')
   ];
   for (const dir of candidates) {
-    if (dir && fs.existsSync(path.join(dir, 'vie.traineddata.gz'))) {
+    if (dir && fs.existsSync(path.join(dir, 'vie.traineddata'))) {
       return dir;
     }
   }
@@ -98,9 +98,9 @@ async function getOfflineOcrWorker(lang = 'vie+eng', onProgress = null) {
   }
   const worker = await createWorker(lang, 1, {
     workerPath,
-    langPath: tessdataDir,
-    gzip: true,
-    cacheMethod: 'none',
+    cachePath: tessdataDir,
+    cacheMethod: 'readOnly',
+    gzip: false,
     logger: (m) => {
       if (typeof onProgress === 'function' && m && m.status === 'recognizing text') {
         onProgress(Math.round((m.progress || 0) * 100));
