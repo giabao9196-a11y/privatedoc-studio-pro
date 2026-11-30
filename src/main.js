@@ -199,11 +199,185 @@ window.renderPageNow = async function() {
     canvas.width = viewport.width;
     canvas.height = viewport.height;
     await page.render({ canvasContext: context, viewport }).promise;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const imgObj = context.getImageData(0, 0, W, H);
+    const imgData = imgObj.data;
+    const isDark = (x, y) => {
+      if (x < 0 || x >= W || y < 0 || y >= H) return false;
+      const idx = (y * W + x) * 4;
+      return (imgData[idx] + imgData[idx+1] + imgData[idx+2]) / 3 < 195;
+    };
+
+    // 1. Detect vertical table borders (length >= 135px, tolerance +-2px for slight scan skew)
+    const rawVSegs = [];
+    for (let x = 25; x < W - 25; x++) {
+      let curStart = -1;
+      for (let y = 30; y < H - 25; y++) {
+        const hit = isDark(x, y) || isDark(x-1, y) || isDark(x+1, y) || isDark(x-2, y) || isDark(x+2, y);
+        if (hit) {
+          if (curStart === -1) curStart = y;
+        } else {
+          if (curStart !== -1) {
+            const len = y - curStart;
+            if (len >= 135) rawVSegs.push({ x, y0: curStart, y1: y, len });
+            curStart = -1;
+          }
+        }
+      }
+      if (curStart !== -1 && (H - 25 - curStart) >= 135) {
+        rawVSegs.push({ x, y0: curStart, y1: H - 25, len: H - 25 - curStart });
+      }
+    }
+
+    const vSegs = [];
+    for (const seg of rawVSegs) {
+      const last = vSegs.find(s => Math.abs(s.x - seg.x) <= 22 && Math.max(s.y0, seg.y0) < Math.min(s.y1, seg.y1));
+      if (!last) {
+        vSegs.push({ ...seg });
+      } else if (seg.len > last.len) {
+        last.x = seg.x;
+        last.y0 = Math.min(last.y0, seg.y0);
+        last.y1 = Math.max(last.y1, seg.y1);
+        last.len = last.y1 - last.y0;
+      }
+    }
+
+    // Group vertical lines into distinct Table Blocks by Y overlap
+    const tableBlocks = [];
+    const sortedByY = [...vSegs].sort((a, b) => a.y0 - b.y0);
+    for (const seg of sortedByY) {
+      let blk = tableBlocks.find(b => Math.max(b.y0, seg.y0) - Math.min(b.y1, seg.y1) < 20);
+      if (!blk) {
+        tableBlocks.push({ y0: seg.y0, y1: seg.y1, vCols: [seg.x] });
+      } else {
+        blk.y0 = Math.min(blk.y0, seg.y0);
+        blk.y1 = Math.max(blk.y1, seg.y1);
+        if (!blk.vCols.some(cx => Math.abs(cx - seg.x) <= 22)) {
+          blk.vCols.push(seg.x);
+        }
+      }
+    }
+
+    const validTables = [];
+    for (const blk of tableBlocks) {
+      blk.vCols.sort((a, b) => a - b);
+      if (blk.vCols.length < 3) continue;
+      const leftX = blk.vCols[0];
+      const rightX = blk.vCols[blk.vCols.length - 1];
+      const spanW = rightX - leftX;
+      if (spanW < W * 0.42) continue;
+
+      const hRows = [];
+      for (let y = Math.max(20, blk.y0 - 20); y <= Math.min(H - 20, blk.y1 + 20); y++) {
+        let run = 0, totalLongRuns = 0;
+        for (let x = leftX; x <= rightX; x++) {
+          const hit = isDark(x, y) || isDark(x, y-1) || isDark(x, y+1) || isDark(x, y-2) || isDark(x, y+2) || isDark(x, y-3) || isDark(x, y+3);
+          if (hit) {
+            run++;
+          } else {
+            if (run >= 105) totalLongRuns += run;
+            run = 0;
+          }
+        }
+        if (run >= 105) totalLongRuns += run;
+        const coverage = totalLongRuns / spanW;
+        if (coverage >= 0.40) {
+          if (!hRows.length || y - hRows[hRows.length - 1].y > 22) {
+            hRows.push({ y, coverage: Math.round(coverage * 100) });
+          } else if (coverage * 100 > hRows[hRows.length - 1].coverage) {
+            hRows[hRows.length - 1] = { y, coverage: Math.round(coverage * 100) };
+          }
+        }
+      }
+
+      if (hRows.length >= 2) {
+        validTables.push({
+          y0: hRows[0].y,
+          y1: hRows[hRows.length - 1].y,
+          vCols: blk.vCols,
+          hRows: hRows.map(r => r.y)
+        });
+      }
+    }
+
+    // 2. Erase ONLY pure line pixels along detected vertical/horizontal table borders
+    // Protect text letters that touch/approach the border by checking if pixels immediately outside the line (+-4..6px) are also dark!
+    for (const tbl of validTables) {
+      const topY = tbl.y0;
+      const botY = tbl.y1;
+      const leftX = tbl.vCols[0];
+      const rightX = tbl.vCols[tbl.vCols.length - 1];
+
+      for (const vx of tbl.vCols) {
+        for (let y = Math.max(2, topY - 4); y <= Math.min(H - 3, botY + 4); y++) {
+          const hasTextLeft = isDark(vx - 5, y) || isDark(vx - 6, y);
+          const hasTextRight = isDark(vx + 5, y) || isDark(vx + 6, y);
+          if (hasTextLeft || hasTextRight) continue;
+          for (let dx = -2; dx <= 2; dx++) {
+            const px = vx + dx;
+            if (px >= 0 && px < W) {
+              const idx = (y * W + px) * 4;
+              imgData[idx] = 255;
+              imgData[idx+1] = 255;
+              imgData[idx+2] = 255;
+            }
+          }
+        }
+      }
+
+      for (const hy of tbl.hRows) {
+        for (let x = Math.max(2, leftX - 4); x <= Math.min(W - 3, rightX + 4); x++) {
+          const hasTextAbove = isDark(x, hy - 5) || isDark(x, hy - 6);
+          const hasTextBelow = isDark(x, hy + 5) || isDark(x, hy + 6);
+          if (hasTextAbove || hasTextBelow) continue;
+          for (let dy = -2; dy <= 2; dy++) {
+            const py = hy + dy;
+            if (py >= 0 && py < H) {
+              const idx = (py * W + x) * 4;
+              imgData[idx] = 255;
+              imgData[idx+1] = 255;
+              imgData[idx+2] = 255;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Erase isolated scan dust/speckles (< 4x4 dark blobs surrounded by white background) so Tesseract doesn't output random 'Ñ', '~', '['!
+    for (let y = 4; y < H - 4; y += 2) {
+      for (let x = 4; x < W - 4; x += 2) {
+        if (!isDark(x, y)) continue;
+        // Check perimeter of 9x9 box around (x, y)
+        let borderDark = false;
+        for (let d = -4; d <= 4; d += 2) {
+          if (isDark(x + d, y - 4) || isDark(x + d, y + 4) || isDark(x - 4, y + d) || isDark(x + 4, y + d)) {
+            borderDark = true;
+            break;
+          }
+        }
+        if (!borderDark) {
+          for (let dy = -3; dy <= 3; dy++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              const idx = ((y + dy) * W + (x + dx)) * 4;
+              imgData[idx] = 255;
+              imgData[idx+1] = 255;
+              imgData[idx+2] = 255;
+            }
+          }
+        }
+      }
+    }
+
+    context.putImageData(imgObj, 0, 0);
+
     return {
       ok: true,
       dataUrl: canvas.toDataURL('image/png'),
-      width: viewport.width,
-      height: viewport.height
+      width: W,
+      height: H,
+      validTables
     };
   } catch (err) {
     return { ok: false, error: err ? (err.message || String(err)) : 'Unknown render error' };
@@ -237,7 +411,8 @@ window.renderPageNow = async function() {
     return {
       pngBuffer: Buffer.from(base64Data, 'base64'),
       width: res.width,
-      height: res.height
+      height: res.height,
+      validTables: res.validTables || []
     };
   } finally {
     if (!win.isDestroyed()) win.destroy();

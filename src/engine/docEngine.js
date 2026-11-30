@@ -7,6 +7,9 @@ const {
   Paragraph,
   TextRun,
   HeadingLevel,
+  AlignmentType,
+  BorderStyle,
+  PageOrientation,
   Table,
   TableRow,
   TableCell,
@@ -113,50 +116,126 @@ async function getOfflineOcrWorker(lang = 'vie+eng', onProgress = null) {
   return worker;
 }
 
+function cleanOcrTextArtifacts(str) {
+  return String(str || '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/[|¦©]/g, ' ')
+    .replace(/^[\s~^¬`[\]]+|[\s~^¬`[\]]+$/g, '')
+    .replace(/\s+[Ññ~^¬`]+\s+/g, ' ')
+    .replace(/^[Ññ~^¬`]+\s+|\s+[Ññ~^¬`]+$/g, '')
+    .replace(/\bNhiệm\s+[sÑñon]*\s*vụ\s+c[uy]\s+th[eê]\s*[AÑñˆ^h2]*/gi, 'Nhiệm vụ cụ thể')
+    .replace(/\bphối\s+h[oơ][op]\s+th[ưu]c\s+hi[êệ]n/gi, 'phối hợp thực hiện')
+    .replace(/\bC[iá]n\s+b[dộ]\/d?đ?o?ơ?n\s*v[iị]/gi, 'Cán bộ/đơn vị')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .normalize('NFC');
+}
+
 /**
- * Run offline OCR on an image buffer or image path and return structured lines + bounding boxes
+ * Run offline OCR on an image buffer or image path and return structured lines + word bounding boxes
  */
 async function recognizeImageOffline(imageInput, lang = 'vie+eng', onProgress = null) {
   const worker = await getOfflineOcrWorker(lang, onProgress);
   const { data } = await worker.recognize(imageInput);
   const lines = [];
+  const allWords = [];
+
+  if (data && Array.isArray(data.words)) {
+    for (const w of data.words) {
+      const rawW = (w.text || '').trim();
+      // Filter out single-character low-confidence scan speckle noise (like isolated 'Ñ', '~', 'ˆ', 'i', 'A')
+      if (rawW.length <= 2 && (w.confidence || 0) < 42 && !/^\d+$/.test(rawW)) {
+        continue;
+      }
+      const wText = cleanOcrTextArtifacts(rawW);
+      if (!wText || !w.bbox) continue;
+      allWords.push({
+        text: wText,
+        bbox: w.bbox,
+        confidence: w.confidence || 0
+      });
+    }
+  }
 
   if (data && Array.isArray(data.lines) && data.lines.length > 0) {
     for (const ln of data.lines) {
-      const cleanText = (ln.text || '').replace(/\r?\n/g, ' ').trim();
-      if (!cleanText) continue;
       const bbox = ln.bbox || { x0: 0, y0: 0, x1: 200, y1: 20 };
       const boxHeight = Math.max(10, (bbox.y1 - bbox.y0) || 14);
-      lines.push({
-        y: bbox.y0,
-        fontSize: boxHeight > 32 ? 17 : boxHeight > 24 ? 14 : 11.5,
-        isBold: boxHeight > 26 || (ln.confidence > 85 && cleanText === cleanText.toUpperCase() && cleanText.length > 4 && cleanText.length < 80),
-        segments: [
-          {
-            text: cleanText.normalize('NFC'),
-            startX: bbox.x0,
-            endX: bbox.x1,
+      const lineWords = (ln.words || [])
+        .map(w => ({
+          text: cleanOcrTextArtifacts(w.text || ''),
+          bbox: w.bbox || bbox,
+          confidence: w.confidence || 0
+        }))
+        .filter(w => w.text.length > 0);
+
+      // Group words in this line into horizontal segments if there is a wide column gap (> 75px)
+      const segments = [];
+      let curSeg = null;
+      for (const w of lineWords) {
+        if (!curSeg) {
+          curSeg = {
+            text: w.text,
+            startX: w.bbox.x0,
+            endX: w.bbox.x1,
             isBold: false,
             height: boxHeight
+          };
+        } else {
+          const gap = w.bbox.x0 - curSeg.endX;
+          if (gap > 75) {
+            segments.push(curSeg);
+            curSeg = {
+              text: w.text,
+              startX: w.bbox.x0,
+              endX: w.bbox.x1,
+              isBold: false,
+              height: boxHeight
+            };
+          } else {
+            curSeg.text += ' ' + w.text;
+            curSeg.endX = Math.max(curSeg.endX, w.bbox.x1);
           }
-        ],
-        fullText: cleanText.normalize('NFC'),
+        }
+      }
+      if (curSeg) segments.push(curSeg);
+
+      const cleanText = segments.length
+        ? segments.map(s => s.text).join('   ')
+        : cleanOcrTextArtifacts(ln.text || '');
+      if (!cleanText) continue;
+
+      lines.push({
+        y: bbox.y0,
+        fontSize: boxHeight > 36 ? 15 : boxHeight > 28 ? 13 : 12,
+        isBold:
+          boxHeight > 29 ||
+          (cleanText === cleanText.toUpperCase() && cleanText.length > 3 && cleanText.length < 95),
+        segments: segments.length
+          ? segments
+          : [
+              {
+                text: cleanText,
+                startX: bbox.x0,
+                endX: bbox.x1,
+                isBold: false,
+                height: boxHeight
+              }
+            ],
+        fullText: cleanText,
         bbox,
-        words: (ln.words || []).map(w => ({
-          text: (w.text || '').trim(),
-          bbox: w.bbox
-        }))
+        words: lineWords
       });
     }
   } else if (data && data.text) {
-    const rawLines = data.text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const rawLines = data.text.split(/\r?\n/).map(s => cleanOcrTextArtifacts(s)).filter(Boolean);
     rawLines.forEach((txt, idx) => {
       lines.push({
         y: idx * 20,
-        fontSize: 11.5,
+        fontSize: 12,
         isBold: false,
-        segments: [{ text: txt.normalize('NFC'), startX: 0, endX: 400, isBold: false, height: 12 }],
-        fullText: txt.normalize('NFC')
+        segments: [{ text: txt, startX: 0, endX: 400, isBold: false, height: 12 }],
+        fullText: txt
       });
     });
   }
@@ -164,7 +243,8 @@ async function recognizeImageOffline(imageInput, lang = 'vie+eng', onProgress = 
   return {
     text: (data && data.text ? data.text : '').normalize('NFC'),
     confidence: data ? Math.round(data.confidence || 0) : 0,
-    lines
+    lines,
+    words: allWords
   };
 }
 
@@ -249,6 +329,8 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
           ocrConfidence: ocrRes.confidence,
           renderWidth: pngInfo.width,
           renderHeight: pngInfo.height,
+          validTables: pngInfo.validTables || [],
+          words: ocrRes.words || [],
           lines: ocrRes.lines
         });
         continue;
@@ -343,32 +425,244 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
 }
 
 /**
+ * Group OCR word boxes inside a single table cell (bounded by [x0..x1, y0..y1]) into clean lines & paragraphs
+ */
+function buildCellParagraphsFromWords(cellWords, isHeaderRow = false, colIdx = 0, totalCols = 4) {
+  if (!cellWords || cellWords.length === 0) {
+    return {
+      paragraphs: [new Paragraph({ text: '' })],
+      wordCount: 0
+    };
+  }
+
+  // Sort words top-to-bottom, then left-to-right
+  const sorted = [...cellWords].sort((a, b) => {
+    const ay = (a.bbox.y0 + a.bbox.y1) / 2;
+    const by = (b.bbox.y0 + b.bbox.y1) / 2;
+    if (Math.abs(ay - by) > 14) return ay - by;
+    return a.bbox.x0 - b.bbox.x0;
+  });
+
+  const textLines = [];
+  for (const w of sorted) {
+    const cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    let line = textLines.find(l => Math.abs(l.cy - cy) <= 15);
+    if (!line) {
+      line = { cy, words: [w] };
+      textLines.push(line);
+    } else {
+      line.words.push(w);
+      line.cy = line.words.reduce((acc, it) => acc + (it.bbox.y0 + it.bbox.y1) / 2, 0) / line.words.length;
+    }
+  }
+
+  textLines.sort((a, b) => a.cy - b.cy);
+  const rawLineStrings = textLines
+    .map(l => {
+      l.words.sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      return cleanOcrTextArtifacts(l.words.map(w => w.text).join(' '));
+    })
+    .filter(Boolean);
+
+  // Merge wrapped lines inside a table cell unless a line starts a new bullet/numbered item ("1.", "2.", "-", "+")
+  const mergedParas = [];
+  for (const str of rawLineStrings) {
+    const startsNewItem = /^(\d{1,2}[.)]|[-+•*¬])\s*/.test(str);
+    if (mergedParas.length === 0 || isHeaderRow || colIdx <= 1 || startsNewItem) {
+      mergedParas.push(str);
+    } else {
+      mergedParas[mergedParas.length - 1] += ' ' + str;
+    }
+  }
+
+  let wordCount = 0;
+  const isCenteredCol = isHeaderRow || (colIdx === 0 && totalCols >= 3) || (colIdx === 1 && totalCols === 4);
+
+  const paragraphs = mergedParas.map(pText => {
+    wordCount += pText.split(/\s+/).filter(Boolean).length;
+    return new Paragraph({
+      alignment: isCenteredCol ? AlignmentType.CENTER : AlignmentType.LEFT,
+      spacing: { before: 40, after: 60, line: 260 },
+      children: [
+        new TextRun({
+          text: pText,
+          bold: isHeaderRow || (colIdx <= 1 && totalCols === 4 && !/^(Từ|Ngày|Buổi|Sáng|Chiều)/i.test(pText)),
+          size: 23, // 11.5pt Times New Roman
+          font: 'Times New Roman'
+        })
+      ]
+    });
+  });
+
+  return { paragraphs, wordCount };
+}
+
+/**
  * Helper to build a Word (.docx) file from extracted/OCR'd pages
+ * Reconstructs bordered multi-column tables from scanned grid coordinates (validTables),
+ * 2-column administrative headers/signatures, and landscape/portrait page geometry!
  */
 async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
   const docChildren = [];
   let totalWords = 0;
   let detectedTables = 0;
 
-  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-    const page = pages[pIdx];
-    const lines = page.lines;
+  const noBorders = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
+  };
 
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
+  const solidBorders = {
+    top: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' },
+    bottom: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' },
+    left: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' },
+    right: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' },
+    insideHorizontal: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' },
+    insideVertical: { style: BorderStyle.SINGLE, size: 6, color: '1E293B' }
+  };
 
-      if (line.segments && line.segments.length >= 2) {
+  function renderNonTableLines(linesSlice, pageRenderWidth) {
+    const midX = pageRenderWidth * 0.45;
+    let idx = 0;
+    while (idx < linesSlice.length) {
+      const line = linesSlice[idx];
+      const segs = line.segments || [];
+
+      // Check for 2-column header or signature row (left segment in left half, right segment in right half)
+      if (segs.length === 2 && segs[0].startX < midX && segs[1].startX >= midX * 0.85) {
+        const leftParas = [];
+        const rightParas = [];
+        let j = idx;
+        while (j < linesSlice.length) {
+          const cur = linesSlice[j];
+          const cSegs = cur.segments || [];
+          if (cSegs.length === 2 && cSegs[0].startX < midX && cSegs[1].startX >= midX * 0.85) {
+            totalWords += cSegs[0].text.split(/\s+/).filter(Boolean).length + cSegs[1].text.split(/\s+/).filter(Boolean).length;
+            leftParas.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 60, line: 260 },
+                children: [
+                  new TextRun({
+                    text: cSegs[0].text,
+                    bold: cur.isBold || /PHÒNG|TIỂU BAN|TRƯỜNG/i.test(cSegs[0].text),
+                    size: 23,
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            rightParas.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 60, line: 260 },
+                children: [
+                  new TextRun({
+                    text: cSegs[1].text,
+                    bold: cur.isBold || /CỘNG HÒA|CỘNG HOÀ|Độc lập/i.test(cSegs[1].text),
+                    italics: /ngày\s+\d+/i.test(cSegs[1].text),
+                    size: 23,
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            j++;
+          } else if (cSegs.length === 1 && cSegs[0].startX >= midX * 0.9) {
+            // Right-side date or signature line ("Đà Nẵng, ngày 28 tháng 9 năm 2026" or "Trần Thị Lệ Trinh")
+            totalWords += cSegs[0].text.split(/\s+/).filter(Boolean).length;
+            rightParas.push(
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 60, line: 260 },
+                children: [
+                  new TextRun({
+                    text: cSegs[0].text,
+                    bold: !/ngày\s+\d+/i.test(cSegs[0].text),
+                    italics: /ngày\s+\d+/i.test(cSegs[0].text),
+                    size: 23,
+                    font: 'Times New Roman'
+                  })
+                ]
+              })
+            );
+            j++;
+          } else {
+            break;
+          }
+        }
+
+        docChildren.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: {
+              top: noBorders.top,
+              bottom: noBorders.bottom,
+              left: noBorders.left,
+              right: noBorders.right,
+              insideHorizontal: noBorders.top,
+              insideVertical: noBorders.top
+            },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: 48, type: WidthType.PERCENTAGE },
+                    borders: noBorders,
+                    children: leftParas.length ? leftParas : [new Paragraph({ text: '' })]
+                  }),
+                  new TableCell({
+                    width: { size: 52, type: WidthType.PERCENTAGE },
+                    borders: noBorders,
+                    children: rightParas.length ? rightParas : [new Paragraph({ text: '' })]
+                  })
+                ]
+              })
+            ]
+          })
+        );
+        idx = j;
+        continue;
+      }
+
+      // Single-column right-aligned signature block (e.g. "TM. TIỂU BAN HẬU CẦN...", "TRƯỞNG TIỂU BAN", "Trần Thị Lệ Trinh")
+      if (segs.length === 1 && segs[0].startX >= midX * 0.95) {
+        const rightText = segs[0].text.trim();
+        totalWords += rightText.split(/\s+/).filter(Boolean).length;
+        docChildren.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            indent: { left: 4800 },
+            spacing: { before: 80, after: 80, line: 260 },
+            children: [
+              new TextRun({
+                text: rightText,
+                bold: !/ngày\s+\d+/i.test(rightText),
+                italics: /ngày\s+\d+/i.test(rightText),
+                size: 24,
+                font: 'Times New Roman'
+              })
+            ]
+          })
+        );
+        idx++;
+        continue;
+      }
+
+      // Standard multi-column digital PDF table fallback (when validTables was not used)
+      if (segs.length >= 2) {
         const tableLines = [line];
-        const colCount = line.segments.length;
-        let j = i + 1;
+        const colCount = segs.length;
+        let j = idx + 1;
         while (
-          j < lines.length &&
-          lines[j].segments &&
-          lines[j].segments.length >= 2 &&
-          Math.abs(lines[j].segments.length - colCount) <= 1
+          j < linesSlice.length &&
+          linesSlice[j].segments &&
+          linesSlice[j].segments.length >= 2 &&
+          Math.abs(linesSlice[j].segments.length - colCount) <= 1
         ) {
-          tableLines.push(lines[j]);
+          tableLines.push(linesSlice[j]);
           j++;
         }
 
@@ -390,8 +684,8 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
                         new TextRun({
                           text: cellText,
                           bold: rIdx === 0 || (seg && seg.isBold),
-                          size: Math.max(18, Math.min(28, Math.round((tLine.fontSize || 11) * 2))),
-                          font: 'Segoe UI'
+                          size: 23,
+                          font: 'Times New Roman'
                         })
                       ]
                     })
@@ -405,11 +699,12 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
           docChildren.push(
             new Table({
               width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: solidBorders,
               rows
             })
           );
           docChildren.push(new Paragraph({ text: '' }));
-          i = j;
+          idx = j;
           continue;
         }
       }
@@ -417,34 +712,129 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
       const text = (line.fullText || '').trim();
       if (text) {
         totalWords += text.split(/\s+/).filter(Boolean).length;
-        const ptSize = line.fontSize || 11;
-        const isHeading1 = ptSize >= 16.5;
-        const isHeading2 = ptSize >= 13.5 && ptSize < 16.5;
+        const ptSize = line.fontSize || 12;
+        const isTitle =
+          /^(KẾ HOẠCH|BÁO CÁO|QUYẾT ĐỊNH|THÔNG BÁO|BIÊN BẢN|Chuẩn bị tổ chức)/i.test(text) ||
+          (line.bbox && Math.abs((line.bbox.x0 + line.bbox.x1) / 2 - pageRenderWidth / 2) < 75 && text.length < 95);
 
         docChildren.push(
           new Paragraph({
-            heading: isHeading1
-              ? HeadingLevel.HEADING_1
-              : isHeading2
-              ? HeadingLevel.HEADING_2
-              : undefined,
+            alignment: isTitle ? AlignmentType.CENTER : AlignmentType.LEFT,
             spacing: {
-              after: isHeading1 ? 220 : isHeading2 ? 160 : 110,
+              before: isTitle ? 100 : 40,
+              after: isTitle ? 100 : 80,
               line: 276
             },
             children: [
               new TextRun({
                 text,
-                bold: line.isBold || isHeading1 || isHeading2,
-                size: Math.max(20, Math.min(48, Math.round(ptSize * 2))),
-                font: 'Segoe UI'
+                bold: line.isBold || isTitle || /^(I|II|III|IV|V)\b/i.test(text),
+                size: isTitle ? 26 : Math.max(22, Math.min(32, Math.round(ptSize * 2))),
+                font: 'Times New Roman'
               })
             ]
           })
         );
       }
 
-      i++;
+      idx++;
+    }
+  }
+
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const page = pages[pIdx];
+    const lines = page.lines || [];
+    const pageWords = page.words || [];
+    const validTables = page.validTables || [];
+    const renderW = page.renderWidth || page.width || 1672;
+
+    if (validTables.length > 0 && pageWords.length > 0) {
+      // Sort tables top-to-bottom
+      const sortedTables = [...validTables].sort((a, b) => a.y0 - b.y0);
+      let cursorY = 0;
+
+      for (const tbl of sortedTables) {
+        // 1. Render non-table lines above this table
+        const linesAbove = lines.filter(l => {
+          const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
+          return ly >= cursorY && ly < tbl.y0 - 8;
+        });
+        if (linesAbove.length > 0) {
+          renderNonTableLines(linesAbove, renderW);
+        }
+
+        // 2. Build bordered Word Table from detected grid (vCols x hRows)
+        const numCols = tbl.vCols.length - 1;
+        const numRows = tbl.hRows.length - 1;
+        const totalTableW = Math.max(1, tbl.vCols[numCols] - tbl.vCols[0]);
+        const colWidthsPct = [];
+        for (let c = 0; c < numCols; c++) {
+          colWidthsPct.push(Math.max(5, Math.round(((tbl.vCols[c + 1] - tbl.vCols[c]) / totalTableW) * 100)));
+        }
+
+        const docxRows = [];
+        for (let r = 0; r < numRows; r++) {
+          const ry0 = tbl.hRows[r] - 6;
+          const ry1 = tbl.hRows[r + 1] + 6;
+          const isHeaderRow = r === 0 && (tbl.hRows[r + 1] - tbl.hRows[r]) < 115;
+          const rowCells = [];
+
+          for (let c = 0; c < numCols; c++) {
+            const cx0 = tbl.vCols[c] - 6;
+            const cx1 = tbl.vCols[c + 1] + 6;
+
+            // Collect all OCR words whose center falls inside this cell [cx0..cx1, ry0..ry1]
+            const cellWords = pageWords.filter(w => {
+              const wx = (w.bbox.x0 + w.bbox.x1) / 2;
+              const wy = (w.bbox.y0 + w.bbox.y1) / 2;
+              return wx >= cx0 && wx <= cx1 && wy >= ry0 && wy <= ry1;
+            });
+
+            const { paragraphs, wordCount } = buildCellParagraphsFromWords(
+              cellWords,
+              isHeaderRow,
+              c,
+              numCols
+            );
+            totalWords += wordCount;
+
+            rowCells.push(
+              new TableCell({
+                width: { size: colWidthsPct[c], type: WidthType.PERCENTAGE },
+                children: paragraphs
+              })
+            );
+          }
+
+          docxRows.push(new TableRow({ children: rowCells }));
+        }
+
+        if (docxRows.length > 0) {
+          detectedTables++;
+          docChildren.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: solidBorders,
+              rows: docxRows
+            })
+          );
+          docChildren.push(new Paragraph({ text: '' }));
+        }
+
+        cursorY = tbl.y1 + 8;
+      }
+
+      // 3. Render any remaining non-table lines below the last table on this page
+      const linesBelow = lines.filter(l => {
+        const ly = l.bbox ? (l.bbox.y0 + l.bbox.y1) / 2 : l.y;
+        return ly >= cursorY;
+      });
+      if (linesBelow.length > 0) {
+        renderNonTableLines(linesBelow, renderW);
+      }
+    } else {
+      // Standard page without scanned grid lines
+      renderNonTableLines(lines, renderW);
     }
 
     if (pIdx < pages.length - 1) {
@@ -471,13 +861,29 @@ async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
     );
   }
 
+  const isLandscape =
+    pages.length > 0 &&
+    (pages[0].width || 0) > (pages[0].height || 0) * 1.1;
+
   const doc = new Document({
     creator: options.scrubMetadata ? '' : 'PrivateDoc Studio Pro',
     title: options.scrubMetadata ? '' : path.basename(inputPath, path.extname(inputPath)),
     description: options.scrubMetadata ? '' : 'Converted 100% locally offline',
     sections: [
       {
-        properties: {},
+        properties: {
+          page: {
+            size: {
+              orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT
+            },
+            margin: {
+              top: 850,
+              right: 850,
+              bottom: 850,
+              left: 1134
+            }
+          }
+        },
         children: docChildren
       }
     ]
