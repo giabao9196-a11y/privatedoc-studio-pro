@@ -4,10 +4,11 @@
 
 ---
 
-## ✨ Tính năng nổi bật (Core Features)
+## ✨ Tính năng nổi bật (Core Features — v2.0.0)
 
-1. **🔄 Convert Studio (Chuyển đổi PDF ⇄ Word 2 chiều hàng loạt):**
+1. **🔄 Convert Studio & Offline OCR (Chuyển đổi PDF ⇄ Word & Nhận diện chữ OCR Tiếng Việt + Tiếng Anh 100% Offline):**
    - **PDF sang Word (`.docx`):** Tái tạo tiêu đề (`Heading 1`, `Heading 2`), đoạn văn, bảng biểu nhiều cột (`Table`) và giữ nguyên bảng mã Tiếng Việt Unicode.
+   - **OCR Tiếng Việt + Tiếng Anh Offline (`vie+eng`):** Tự động nhận diện trang PDF Scan / Ảnh chụp (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`) và bóc tách văn bản Tiếng Việt bằng bộ dữ liệu `tesseract.js` đóng gói sẵn bên trong ứng dụng.
    - **Word (`.docx`) sang PDF:** Render PDF chuẩn A4 sắc nét trực tiếp bằng nhân Chromium nội bộ, không yêu cầu máy người dùng phải cài đặt sẵn Microsoft Office.
 2. **🕵️‍♂️ Privacy Shield (Lá chắn bảo mật tài liệu mật):**
    - **Smart Redactor:** Tự động quét bằng Regex Offline và **bôi đen vĩnh viễn** Số CCCD/CMND (9 & 12 số), Số điện thoại, Email, Số thẻ/Tài khoản ngân hàng hoặc các từ khóa tùy chỉnh (mức lương, giá trị hợp đồng) trên cả file PDF và Word.
@@ -40,17 +41,20 @@ npm start
 
 ---
 
-## 📦 Đóng gói Microsoft Store (`.appx`) & Bản Portable (`.exe`)
+## 📦 Đóng gói Bộ cài đặt Windows (`.exe` Setup), Portable (`.exe`) & Microsoft Store (`.appx`)
 
 ```bash
 # Tạo bộ Icon & Tile Assets chuẩn Microsoft Store
 node scripts/generateStoreAssets.js
 
-# Xuất file .appx để đăng lên Microsoft Partner Center
-npm run dist:store
+# Xuất bộ cài đặt chuẩn Windows NSIS Setup (.exe)
+npm run dist:setup
 
 # Xuất file .exe Portable chạy độc lập không cần cài đặt
 npm run dist:exe
+
+# Xuất file .appx để đăng lên Microsoft Partner Center
+npm run dist:store
 ```
 
 ---

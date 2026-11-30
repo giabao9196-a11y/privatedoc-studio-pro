@@ -78,21 +78,34 @@ async function runTests() {
   const resScrub = await docEngine.scrubDocumentMetadata(sampleDocx, cleanMetaDocx);
   console.log('[5/7] Metadata Scrubber:', resScrub);
 
-  // 6. Test Watermark
-  const resWm = await docEngine.watermarkPdfFile(convertedPdf, watermarkedPdf, 'CONFIDENTIAL');
-  console.log('[6/7] PDF Watermark:', resWm);
+  // 6. Test Watermark (with Vietnamese Unicode accents)
+  const resWm = await docEngine.watermarkPdfFile(convertedPdf, watermarkedPdf, 'TÀI LIỆU MẬT - CONFIDENTIAL');
+  console.log('[6/8] PDF Vietnamese Unicode Watermark:', resWm);
 
   // 7. Test Merge, Split, Compress
   const resMerge = await docEngine.mergePdfFiles([convertedPdf, watermarkedPdf], mergedPdf);
   const resSplit = await docEngine.splitPdfFile(mergedPdf, splitPdf, '1');
   const resComp = await docEngine.optimizeAndCompressPdf(mergedPdf, compressedPdf);
-  console.log('[7/7] PDF Organizer (Merge/Split/Compress):', {
+  console.log('[7/8] PDF Organizer (Merge/Split/Compress):', {
     mergedPages: resMerge.totalPages,
     splitPages: resSplit.extractedPages,
     compressedSize: resComp.newSize
   });
 
-  console.log('=== TẤT CẢ 7 BÀI TEST LÕI ĐỀU THÀNH CÔNG 100% ===');
+  // 8. Test 100% Offline OCR Engine (Tesseract.js with local bundled vie+eng traineddata)
+  const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const ocrDocxOut = path.join(tmpDir, 'ocr_output.docx');
+  const resOcr = await docEngine.convertImageWithOcr(iconPngPath, ocrDocxOut, {
+    ocrLang: 'vie+eng',
+    scrubMetadata: true
+  });
+  await docEngine.shutdownOcrWorker();
+  console.log('[8/8] Offline OCR (vie+eng) Image -> Word (.docx):', {
+    success: resOcr.success,
+    ocrPagesCount: resOcr.ocrPagesCount
+  });
+
+  console.log('=== TẤT CẢ 8 BÀI TEST LÕI & OCR OFFLINE ĐỀU THÀNH CÔNG 100% ===');
 }
 
 runTests().catch(err => {

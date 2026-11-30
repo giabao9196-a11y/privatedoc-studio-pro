@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const { PDFDocument, rgb, degrees, StandardFonts } = require('pdf-lib');
 const {
   Document,
@@ -8,25 +7,23 @@ const {
   Paragraph,
   TextRun,
   HeadingLevel,
-  AlignmentType,
   Table,
   TableRow,
   TableCell,
   WidthType,
-  BorderStyle,
   PageBreak
 } = require('docx');
 const mammoth = require('mammoth');
 const JSZip = require('jszip');
+const { createWorker } = require('tesseract.js');
 
 /**
- * PrivateDoc Studio Pro - 100% Local Offline Document Engine
- * Handles PDF <-> Word (.docx), Smart Redaction, Metadata Scrubbing,
- * Watermarking, Merging, Splitting, and Compression without any external cloud calls.
+ * PrivateDoc Studio Pro - 100% Local Offline Document & OCR Engine (v2.0)
+ * Handles PDF <-> Word (.docx), Image/Scanned PDF Offline OCR (Vietnamese + English),
+ * Smart Redaction (including scanned documents), Metadata Scrubbing,
+ * Unicode Vietnamese Watermarking, Merging, Splitting, and Compression.
  */
 
-// Helper: Remove Vietnamese accents ONLY as fallback if custom Unicode font is missing,
-// OR load local Windows TrueType font (Arial/Segoe UI/Times New Roman) so pdf-lib supports 100% Vietnamese Unicode!
 let cachedUnicodeFontBytes = null;
 let cachedBoldUnicodeFontBytes = null;
 
@@ -36,7 +33,7 @@ function getSystemUnicodeFontBytes(bold = false) {
 
   const winFontsDir = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
   const candidates = bold
-    ? ['arialbd.ttf', 'segoeuib.ttf', 'timesbd.ttf', 'calibrib.ttf', 'tahoma.ttf']
+    ? ['arialbd.ttf', 'segoeuib.ttf', 'timesbd.ttf', 'calibrib.ttf', 'tahomabd.ttf', 'tahoma.ttf']
     : ['arial.ttf', 'segoeui.ttf', 'times.ttf', 'calibri.ttf', 'tahoma.ttf'];
 
   for (const file of candidates) {
@@ -55,7 +52,6 @@ function getSystemUnicodeFontBytes(bold = false) {
   return null;
 }
 
-// Try to register fontkit if available, or fallback cleanly
 let fontkit = null;
 try {
   fontkit = require('@pdf-lib/fontkit');
@@ -64,38 +60,148 @@ try {
 }
 
 /**
- * Extract structured pages (text lines, blocks, layout hints) from a PDF buffer using pdfjs-dist
+ * Resolve bundled offline tessdata path (works both in dev, unpacked, and Electron extraResources)
  */
-async function extractStructuredPdf(pdfBuffer) {
-  let pdfjsLib;
-  try {
-    pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
-  } catch (err) {
-    try {
-      pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    } catch (err2) {
-      pdfjsLib = require('pdfjs-dist');
+function getLocalTessdataDir() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'tessdata'),
+    path.join(__dirname, '..', 'tessdata'),
+    path.join(__dirname, '..', '..', 'src', 'tessdata')
+  ];
+  for (const dir of candidates) {
+    if (dir && fs.existsSync(path.join(dir, 'vie.traineddata.gz'))) {
+      return dir;
     }
   }
+  return path.join(__dirname, '..', 'tessdata');
+}
 
+// Singleton reusable OCR Worker pool for fast batch OCR
+let activeOcrWorker = null;
+let activeOcrLang = null;
+
+async function getOfflineOcrWorker(lang = 'vie+eng', onProgress = null) {
+  if (activeOcrWorker && activeOcrLang === lang) {
+    return activeOcrWorker;
+  }
+  if (activeOcrWorker) {
+    try {
+      await activeOcrWorker.terminate();
+    } catch (e) {}
+    activeOcrWorker = null;
+  }
+
+  const tessdataDir = getLocalTessdataDir();
+  let workerPath = require.resolve('tesseract.js/src/worker-script/node/index.js');
+  if (workerPath.includes('app.asar') && !workerPath.includes('app.asar.unpacked')) {
+    workerPath = workerPath.replace('app.asar', 'app.asar.unpacked');
+  }
+  const worker = await createWorker(lang, 1, {
+    workerPath,
+    langPath: tessdataDir,
+    gzip: true,
+    cacheMethod: 'none',
+    logger: (m) => {
+      if (typeof onProgress === 'function' && m && m.status === 'recognizing text') {
+        onProgress(Math.round((m.progress || 0) * 100));
+      }
+    }
+  });
+
+  activeOcrWorker = worker;
+  activeOcrLang = lang;
+  return worker;
+}
+
+/**
+ * Run offline OCR on an image buffer or image path and return structured lines + bounding boxes
+ */
+async function recognizeImageOffline(imageInput, lang = 'vie+eng', onProgress = null) {
+  const worker = await getOfflineOcrWorker(lang, onProgress);
+  const { data } = await worker.recognize(imageInput);
+  const lines = [];
+
+  if (data && Array.isArray(data.lines) && data.lines.length > 0) {
+    for (const ln of data.lines) {
+      const cleanText = (ln.text || '').replace(/\r?\n/g, ' ').trim();
+      if (!cleanText) continue;
+      const bbox = ln.bbox || { x0: 0, y0: 0, x1: 200, y1: 20 };
+      const boxHeight = Math.max(10, (bbox.y1 - bbox.y0) || 14);
+      lines.push({
+        y: bbox.y0,
+        fontSize: boxHeight > 32 ? 17 : boxHeight > 24 ? 14 : 11.5,
+        isBold: boxHeight > 26 || (ln.confidence > 85 && cleanText === cleanText.toUpperCase() && cleanText.length > 4 && cleanText.length < 80),
+        segments: [
+          {
+            text: cleanText.normalize('NFC'),
+            startX: bbox.x0,
+            endX: bbox.x1,
+            isBold: false,
+            height: boxHeight
+          }
+        ],
+        fullText: cleanText.normalize('NFC'),
+        bbox,
+        words: (ln.words || []).map(w => ({
+          text: (w.text || '').trim(),
+          bbox: w.bbox
+        }))
+      });
+    }
+  } else if (data && data.text) {
+    const rawLines = data.text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    rawLines.forEach((txt, idx) => {
+      lines.push({
+        y: idx * 20,
+        fontSize: 11.5,
+        isBold: false,
+        segments: [{ text: txt.normalize('NFC'), startX: 0, endX: 400, isBold: false, height: 12 }],
+        fullText: txt.normalize('NFC')
+      });
+    });
+  }
+
+  return {
+    text: (data && data.text ? data.text : '').normalize('NFC'),
+    confidence: data ? Math.round(data.confidence || 0) : 0,
+    lines
+  };
+}
+
+/**
+ * Load pdfjs-dist reliably in CommonJS / Electron packaged ASAR without worker crashes
+ */
+function getPdfjsLib() {
+  const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
+  return pdfjsLib;
+}
+
+/**
+ * Extract structured pages (text lines, blocks, layout hints) from a PDF buffer using pdfjs-dist.
+ * If a page has no digital text (or forceOcr is enabled) and a page-to-image renderer is provided,
+ * automatically falls back to 100% Offline OCR (Vietnamese + English)!
+ */
+async function extractStructuredPdf(pdfBuffer, options = {}) {
+  const pdfjsLib = getPdfjsLib();
   const uint8Array = new Uint8Array(pdfBuffer);
   const loadingTask = pdfjsLib.getDocument({
     data: uint8Array,
     useSystemFonts: true,
     disableFontFace: true,
+    isEvalSupported: false,
     verbosity: 0
   });
 
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
   const pages = [];
+  let ocrPagesCount = 0;
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
     const page = await pdfDoc.getPage(pageNum);
     const viewport = page.getViewport({ scale: 1.0 });
     const textContent = await page.getTextContent();
 
-    // Group text items by Y coordinate (lines) and detect columns/tables
     const rawItems = textContent.items
       .filter(item => item.str !== undefined && item.str.trim().length > 0)
       .map(item => {
@@ -113,6 +219,41 @@ async function extractStructuredPdf(pdfBuffer) {
           isBold
         };
       });
+
+    const forceOcr = options.ocrMode === 'force';
+    const allowAutoOcr = options.ocrMode !== 'off';
+    const isScannedPage = rawItems.length < 3;
+
+    // Run Offline OCR if page is scanned (or user selected Force OCR)
+    if ((forceOcr || (allowAutoOcr && isScannedPage)) && typeof options.renderPdfPageToPng === 'function') {
+      if (typeof options.onProgress === 'function') {
+        options.onProgress({
+          stage: 'ocr',
+          pageNum,
+          numPages,
+          message: `Đang chạy OCR Tiếng Việt trang ${pageNum}/${numPages}...`
+        });
+      }
+      const pngInfo = await options.renderPdfPageToPng(pdfBuffer, pageNum, 2.0);
+      if (pngInfo && pngInfo.pngBuffer) {
+        const ocrRes = await recognizeImageOffline(
+          pngInfo.pngBuffer,
+          options.ocrLang || 'vie+eng'
+        );
+        ocrPagesCount++;
+        pages.push({
+          pageNumber: pageNum,
+          width: viewport.width,
+          height: viewport.height,
+          ocrUsed: true,
+          ocrConfidence: ocrRes.confidence,
+          renderWidth: pngInfo.width,
+          renderHeight: pngInfo.height,
+          lines: ocrRes.lines
+        });
+        continue;
+      }
+    }
 
     // Sort top-to-bottom (higher Y is higher on page in PDF coordinates), then left-to-right
     rawItems.sort((a, b) => {
@@ -144,7 +285,6 @@ async function extractStructuredPdf(pdfBuffer) {
       }
     }
 
-    // Sort items within each line left-to-right and determine if line looks like multi-column / table row
     const processedLines = lines.map(line => {
       line.items.sort((a, b) => a.x - b.x);
       const segments = [];
@@ -162,7 +302,6 @@ async function extractStructuredPdf(pdfBuffer) {
         } else {
           const gap = it.x - currentSeg.endX;
           if (gap > 28) {
-            // Distinct column gap -> table cell or tab stop
             segments.push(currentSeg);
             currentSeg = {
               text: it.text,
@@ -172,7 +311,7 @@ async function extractStructuredPdf(pdfBuffer) {
               height: it.height
             };
           } else {
-            const needSpace = gap > 2 && !currentSeg.text.endsWith(' ') && !it.text.startsWith(' ');
+            const needSpace = gap > 1.8 && !currentSeg.text.endsWith(' ') && !it.text.startsWith(' ');
             currentSeg.text += (needSpace ? ' ' : '') + it.text;
             currentSeg.endX = Math.max(currentSeg.endX, it.x + it.width);
             if (it.isBold) currentSeg.isBold = true;
@@ -194,22 +333,19 @@ async function extractStructuredPdf(pdfBuffer) {
       pageNumber: pageNum,
       width: viewport.width,
       height: viewport.height,
+      ocrUsed: false,
       lines: processedLines
     });
   }
 
+  pages.ocrPagesCount = ocrPagesCount;
   return pages;
 }
 
 /**
- * 1. Convert PDF -> Word (.docx)
- * Reconstructs headings, paragraphs, multi-column tables, font sizes, and page breaks.
- * Optionally scrubs metadata automatically.
+ * Helper to build a Word (.docx) file from extracted/OCR'd pages
  */
-async function convertPdfToDocx(inputPath, outputPath, options = {}) {
-  const pdfBuffer = fs.readFileSync(inputPath);
-  const pages = await extractStructuredPdf(pdfBuffer);
-
+async function buildDocxFromPages(pages, inputPath, outputPath, options = {}) {
   const docChildren = [];
   let totalWords = 0;
   let detectedTables = 0;
@@ -222,13 +358,13 @@ async function convertPdfToDocx(inputPath, outputPath, options = {}) {
     while (i < lines.length) {
       const line = lines[i];
 
-      // Check if consecutive lines form a multi-column table (2+ segments per line)
-      if (line.segments.length >= 2) {
+      if (line.segments && line.segments.length >= 2) {
         const tableLines = [line];
         const colCount = line.segments.length;
         let j = i + 1;
         while (
           j < lines.length &&
+          lines[j].segments &&
           lines[j].segments.length >= 2 &&
           Math.abs(lines[j].segments.length - colCount) <= 1
         ) {
@@ -278,13 +414,12 @@ async function convertPdfToDocx(inputPath, outputPath, options = {}) {
         }
       }
 
-      // Standard heading or paragraph
-      const text = line.fullText.trim();
+      const text = (line.fullText || '').trim();
       if (text) {
         totalWords += text.split(/\s+/).filter(Boolean).length;
         const ptSize = line.fontSize || 11;
-        const isHeading1 = ptSize >= 17;
-        const isHeading2 = ptSize >= 13.5 && ptSize < 17;
+        const isHeading1 = ptSize >= 16.5;
+        const isHeading2 = ptSize >= 13.5 && ptSize < 16.5;
 
         docChildren.push(
           new Paragraph({
@@ -326,7 +461,7 @@ async function convertPdfToDocx(inputPath, outputPath, options = {}) {
       new Paragraph({
         children: [
           new TextRun({
-            text: '[Lưu ý: File PDF này chỉ chứa hình ảnh scan hoặc không có lớp văn bản gốc.]',
+            text: '[Không phát hiện được văn bản trên tài liệu này.]',
             italics: true,
             size: 22,
             font: 'Segoe UI'
@@ -352,9 +487,24 @@ async function convertPdfToDocx(inputPath, outputPath, options = {}) {
   fs.writeFileSync(outputPath, buffer);
 
   return {
+    totalWords,
+    detectedTables
+  };
+}
+
+/**
+ * 1. Convert PDF -> Word (.docx) with automatic or forced Offline OCR
+ */
+async function convertPdfToDocx(inputPath, outputPath, options = {}) {
+  const pdfBuffer = fs.readFileSync(inputPath);
+  const pages = await extractStructuredPdf(pdfBuffer, options);
+  const { totalWords, detectedTables } = await buildDocxFromPages(pages, inputPath, outputPath, options);
+
+  return {
     success: true,
     outputPath,
     pagesConverted: pages.length,
+    ocrPagesCount: pages.ocrPagesCount || 0,
     totalWords,
     detectedTables,
     metadataScrubbed: !!options.scrubMetadata
@@ -362,17 +512,60 @@ async function convertPdfToDocx(inputPath, outputPath, options = {}) {
 }
 
 /**
+ * 1B. Convert Image (.png, .jpg, .jpeg, .bmp, .webp) -> Word (.docx) or Searchable PDF via Offline OCR
+ */
+async function convertImageWithOcr(inputPath, outputPath, options = {}, electronPrintHtmlToPdf = null) {
+  const imageBuffer = fs.readFileSync(inputPath);
+  const ocrRes = await recognizeImageOffline(imageBuffer, options.ocrLang || 'vie+eng');
+  const targetExt = path.extname(outputPath).toLowerCase();
+
+  if (targetExt === '.docx') {
+    const pages = [
+      {
+        pageNumber: 1,
+        ocrUsed: true,
+        ocrConfidence: ocrRes.confidence,
+        lines: ocrRes.lines
+      }
+    ];
+    const { totalWords, detectedTables } = await buildDocxFromPages(pages, inputPath, outputPath, options);
+    return {
+      success: true,
+      outputPath,
+      pagesConverted: 1,
+      ocrPagesCount: 1,
+      ocrConfidence: ocrRes.confidence,
+      totalWords,
+      detectedTables,
+      metadataScrubbed: !!options.scrubMetadata
+    };
+  } else {
+    // Render OCR'd text to a clean A4 PDF
+    const tempDocxPath = outputPath + '.tmp.docx';
+    const pages = [{ pageNumber: 1, ocrUsed: true, lines: ocrRes.lines }];
+    await buildDocxFromPages(pages, inputPath, tempDocxPath, options);
+    try {
+      const pdfRes = await convertDocxToPdf(tempDocxPath, outputPath, options, electronPrintHtmlToPdf);
+      return {
+        ...pdfRes,
+        ocrPagesCount: 1,
+        ocrConfidence: ocrRes.confidence
+      };
+    } finally {
+      if (fs.existsSync(tempDocxPath)) {
+        try { fs.unlinkSync(tempDocxPath); } catch (e) {}
+      }
+    }
+  }
+}
+
+/**
  * 2. Convert Word (.docx) -> PDF
- * Hybrid Engine:
- * - Mode 1 (High-Fidelity WebView/Chromium Local Render or Native Word COM if enabled)
- * - Mode 2 (Pure Standalone PDF Builder fallback)
  */
 async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPrintHtmlToPdf = null) {
-  // Convert .docx to rich HTML with Mammoth (preserves headings, tables, lists, bold/italic, images)
   const result = await mammoth.convertToHtml({ path: inputPath });
   const bodyHtml = result.value || '<p></p>';
 
-  // If Electron offscreen Chromium PDF renderer is provided, use it for 100% Unicode Vietnamese & Table layout fidelity!
   if (typeof electronPrintHtmlToPdf === 'function') {
     const styledHtml = `<!DOCTYPE html>
 <html lang="vi">
@@ -427,7 +620,6 @@ async function convertDocxToPdf(inputPath, outputPath, options = {}, electronPri
 
     await electronPrintHtmlToPdf(styledHtml, outputPath);
 
-    // If metadata scrubbing or watermark requested, post-process with pdf-lib
     if (options.scrubMetadata || options.watermarkText) {
       const pdfBytes = fs.readFileSync(outputPath);
       const pdfDoc = await PDFDocument.load(pdfBytes);
@@ -577,7 +769,6 @@ function scrubPdfDocumentMetadata(pdfDoc) {
 
 /**
  * 3. Metadata Scrubber (Both PDF and Word .docx)
- * Removes Author, Company, Computer Name, Last Modified By, Revision History, Producer, Title
  */
 async function scrubDocumentMetadata(inputPath, outputPath) {
   const ext = path.extname(inputPath).toLowerCase();
@@ -609,7 +800,6 @@ async function scrubDocumentMetadata(inputPath, outputPath) {
     const zip = await JSZip.loadAsync(data);
     const removedFields = [];
 
-    // Scrub docProps/core.xml (Author, lastModifiedBy, title, subject, revision)
     if (zip.file('docProps/core.xml')) {
       let coreXml = await zip.file('docProps/core.xml').async('string');
       const authorMatch = coreXml.match(/<dc:creator>(.*?)<\/dc:creator>/);
@@ -627,7 +817,6 @@ async function scrubDocumentMetadata(inputPath, outputPath) {
       zip.file('docProps/core.xml', coreXml);
     }
 
-    // Scrub docProps/app.xml (Company, Manager, Application)
     if (zip.file('docProps/app.xml')) {
       let appXml = await zip.file('docProps/app.xml').async('string');
       const compMatch = appXml.match(/<Company>(.*?)<\/Company>/);
@@ -654,11 +843,9 @@ async function scrubDocumentMetadata(inputPath, outputPath) {
 }
 
 /**
- * 4. Smart Redaction (Bôi đen / Ẩn vĩnh viễn thông tin nhạy cảm trên PDF & Word)
- * Detects sensitive patterns (CCCD/CMND, Phone, Email, Bank/Credit Card, Custom Keywords)
- * and permanently redacts them.
+ * 4. Smart Redaction (Bôi đen / Ẩn vĩnh viễn thông tin nhạy cảm trên PDF số, PDF Scan có OCR & Word)
  */
-async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = {}) {
+async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = {}, options = {}) {
   const {
     redactEmails = true,
     redactPhones = true,
@@ -675,7 +862,6 @@ async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = 
     patterns.push({ name: 'Phone', regex: /(?:\+84|0)(?:3|5|7|8|9|2)[0-9]{8,9}\b/g });
   }
   if (redactIdCards) {
-    // 12-digit CCCD or 9-digit CMND
     patterns.push({ name: 'CCCD/CMND', regex: /\b\d{9}\b|\b\d{12}\b/g });
   }
   if (redactBankCards) {
@@ -695,15 +881,11 @@ async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = 
 
   if (ext === '.pdf') {
     const pdfBuffer = fs.readFileSync(inputPath);
-    let pdfjsLib;
-    try {
-      pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
-    } catch (err) {
-      pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    }
+    const pdfjsLib = getPdfjsLib();
 
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(pdfBuffer),
+      isEvalSupported: false,
       verbosity: 0
     });
     const parsedPdf = await loadingTask.promise;
@@ -714,42 +896,78 @@ async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = 
       const parsedPage = await parsedPdf.getPage(p);
       const textContent = await parsedPage.getTextContent();
       const pdfLibPage = pages[p - 1];
+      const { width: pageW, height: pageH } = pdfLibPage.getSize();
 
-      for (const item of textContent.items) {
-        const str = item.str || '';
-        if (!str.trim()) continue;
+      if (textContent.items && textContent.items.length >= 3) {
+        for (const item of textContent.items) {
+          const str = item.str || '';
+          if (!str.trim()) continue;
 
-        let shouldRedactItem = false;
-        for (const pat of patterns) {
-          pat.regex.lastIndex = 0;
-          const matches = str.match(pat.regex);
-          if (matches && matches.length > 0) {
-            shouldRedactItem = true;
-            totalRedactions += matches.length;
-            matchedSummary[pat.name] = (matchedSummary[pat.name] || 0) + matches.length;
+          let shouldRedactItem = false;
+          for (const pat of patterns) {
+            pat.regex.lastIndex = 0;
+            const matches = str.match(pat.regex);
+            if (matches && matches.length > 0) {
+              shouldRedactItem = true;
+              totalRedactions += matches.length;
+              matchedSummary[pat.name] = (matchedSummary[pat.name] || 0) + matches.length;
+            }
+          }
+
+          if (shouldRedactItem) {
+            const tx = item.transform;
+            const x = tx[4];
+            const y = tx[5];
+            const height = Math.max(Math.hypot(tx[2], tx[3]) || item.height || 12, 12);
+            const width = Math.max(item.width || str.length * 6.5, 24);
+
+            pdfLibPage.drawRectangle({
+              x: x - 2,
+              y: y - 3,
+              width: width + 4,
+              height: height + 4,
+              color: rgb(0.05, 0.05, 0.08)
+            });
           }
         }
+      } else if (typeof options.renderPdfPageToPng === 'function') {
+        // Scanned PDF Page -> Run OCR to locate bounding boxes of sensitive info!
+        const pngInfo = await options.renderPdfPageToPng(pdfBuffer, p, 2.0);
+        if (pngInfo && pngInfo.pngBuffer) {
+          const ocrRes = await recognizeImageOffline(pngInfo.pngBuffer, 'vie+eng');
+          const scaleX = pageW / (pngInfo.width || pageW);
+          const scaleY = pageH / (pngInfo.height || pageH);
 
-        if (shouldRedactItem) {
-          const tx = item.transform;
-          const x = tx[4];
-          const y = tx[5];
-          const height = Math.max(Math.hypot(tx[2], tx[3]) || item.height || 12, 12);
-          const width = Math.max(item.width || str.length * 6.5, 24);
-
-          // Draw solid permanent blackout box over sensitive region
-          pdfLibPage.drawRectangle({
-            x: x - 2,
-            y: y - 3,
-            width: width + 4,
-            height: height + 4,
-            color: rgb(0.05, 0.05, 0.08)
-          });
+          for (const ln of ocrRes.lines) {
+            const str = ln.fullText || '';
+            let matched = false;
+            for (const pat of patterns) {
+              pat.regex.lastIndex = 0;
+              const matches = str.match(pat.regex);
+              if (matches && matches.length > 0) {
+                matched = true;
+                totalRedactions += matches.length;
+                matchedSummary[pat.name] = (matchedSummary[pat.name] || 0) + matches.length;
+              }
+            }
+            if (matched && ln.bbox) {
+              const rx = ln.bbox.x0 * scaleX;
+              const rw = (ln.bbox.x1 - ln.bbox.x0) * scaleX;
+              const rh = (ln.bbox.y1 - ln.bbox.y0) * scaleY;
+              const ry = pageH - ln.bbox.y1 * scaleY;
+              pdfLibPage.drawRectangle({
+                x: Math.max(0, rx - 2),
+                y: Math.max(0, ry - 2),
+                width: rw + 4,
+                height: rh + 4,
+                color: rgb(0.05, 0.05, 0.08)
+              });
+            }
+          }
         }
       }
     }
 
-    // Also scrub metadata on redacted documents for maximum privacy
     scrubPdfDocumentMetadata(pdfDoc);
     const saved = await pdfDoc.save();
     fs.writeFileSync(outputPath, saved);
@@ -768,7 +986,7 @@ async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = 
       let docXml = await zip.file('word/document.xml').async('string');
       for (const pat of patterns) {
         pat.regex.lastIndex = 0;
-        docXml = docXml.replace(pat.regex, match => {
+        docXml = docXml.replace(pat.regex, () => {
           totalRedactions++;
           matchedSummary[pat.name] = (matchedSummary[pat.name] || 0) + 1;
           return '██████████';
@@ -791,18 +1009,36 @@ async function redactSensitiveDocument(inputPath, outputPath, redactionConfig = 
 }
 
 /**
- * 5. Apply Watermark to PDF
+ * 5. Apply Watermark to PDF (Full Vietnamese Unicode support via @pdf-lib/fontkit!)
  */
 async function applyWatermarkToPdfDoc(pdfDoc, watermarkText, options = {}) {
   const pages = pdfDoc.getPages();
-  const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const safeText = stripAccentsFallback(watermarkText || 'CONFIDENTIAL - INTERNAL USE ONLY');
+  let font = null;
+  let textToDraw = (watermarkText || 'CONFIDENTIAL - TÀI LIỆU MẬT NỘI BỘ').normalize('NFC');
+
+  if (fontkit) {
+    try {
+      pdfDoc.registerFontkit(fontkit);
+      const boldBytes = getSystemUnicodeFontBytes(true) || getSystemUnicodeFontBytes(false);
+      if (boldBytes) {
+        font = await pdfDoc.embedFont(boldBytes);
+      }
+    } catch (e) {
+      font = null;
+    }
+  }
+
+  if (!font) {
+    font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    textToDraw = stripAccentsFallback(textToDraw);
+  }
+
   const opacity = options.opacity || 0.16;
   const fontSize = options.fontSize || 40;
 
   for (const page of pages) {
     const { width, height } = page.getSize();
-    page.drawText(safeText, {
+    page.drawText(textToDraw, {
       x: width * 0.14,
       y: height * 0.35,
       size: fontSize,
@@ -861,9 +1097,6 @@ async function mergePdfFiles(inputPaths, outputPath, options = {}) {
   };
 }
 
-/**
- * Parse page range string like "1-3, 5, 7-9" into 0-based page indices
- */
 function parsePageRanges(rangeStr, maxPages) {
   if (!rangeStr || !rangeStr.trim()) {
     return Array.from({ length: maxPages }, (_, i) => i);
@@ -921,7 +1154,6 @@ async function optimizeAndCompressPdf(inputPath, outputPath) {
   const originalSize = originalBytes.length;
 
   const srcPdf = await PDFDocument.load(originalBytes, { updateMetadata: false });
-  // Rebuild clean PDF tree without unused objects, XMP bloat, or revision history
   const cleanPdf = await PDFDocument.create();
   const copied = await cleanPdf.copyPages(srcPdf, srcPdf.getPageIndices());
   copied.forEach(p => cleanPdf.addPage(p));
@@ -945,13 +1177,25 @@ async function optimizeAndCompressPdf(inputPath, outputPath) {
   };
 }
 
+async function shutdownOcrWorker() {
+  if (activeOcrWorker) {
+    try {
+      await activeOcrWorker.terminate();
+    } catch (e) {}
+    activeOcrWorker = null;
+  }
+}
+
 module.exports = {
   convertPdfToDocx,
+  convertImageWithOcr,
+  recognizeImageOffline,
   convertDocxToPdf,
   scrubDocumentMetadata,
   redactSensitiveDocument,
   watermarkPdfFile,
   mergePdfFiles,
   splitPdfFile,
-  optimizeAndCompressPdf
+  optimizeAndCompressPdf,
+  shutdownOcrWorker
 };

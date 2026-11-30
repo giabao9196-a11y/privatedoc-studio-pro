@@ -1,15 +1,16 @@
 {
   "name": "privatedoc-studio-pro",
   "productName": "PrivateDoc Studio Pro",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "description": "100% Offline PDF to Word & Word to PDF Converter with Smart Redaction & Privacy Shield",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node test/verifyEngine.js",
+    "dist:setup": "electron-builder --win nsis",
     "dist:exe": "electron-builder --win portable",
     "dist:store": "electron-builder --win appx",
-    "dist:all": "electron-builder --win appx portable"
+    "dist:all": "electron-builder --win nsis portable appx"
   },
   "keywords": [
     "pdf-to-word",
@@ -24,17 +25,42 @@
   "build": {
     "appId": "com.privatedocstudio.pro",
     "productName": "PrivateDoc Studio Pro",
+    "directories": {
+      "output": "dist-v2.0.1"
+    },
     "files": [
       "src/**/*",
       "package.json"
+    ],
+    "asar": false,
+    "extraResources": [
+      {
+        "from": "src/tessdata",
+        "to": "tessdata",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "win": {
       "icon": "build/icon.ico",
       "signAndEditExecutable": false,
       "target": [
-        "appx",
-        "portable"
+        "nsis",
+        "portable",
+        "appx"
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PrivateDoc Studio Pro",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
     },
     "appx": {
       "identityName": "PrivateDocStudio.PrivateDocStudioPro",
@@ -50,11 +76,13 @@
     }
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "docx": "^9.5.1",
     "jszip": "^3.10.1",
     "mammoth": "^1.9.0",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^5.4.624"
+    "pdfjs-dist": "^3.11.174",
+    "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
     "electron": "^35.1.2",

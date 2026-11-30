@@ -46,13 +46,95 @@ async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath) {
   }
 }
 
+/**
+ * Render a specific PDF page to a high-DPI PNG buffer using an offscreen Electron BrowserWindow + pdf.js canvas
+ * Enables 100% Offline OCR on scanned PDFs without any external Poppler/Ghostscript dependencies!
+ */
+async function renderPdfPageToPngWithElectron(pdfBuffer, pageNum = 1, scale = 2.0) {
+  let pdfjsBuildDir = path.dirname(require.resolve('pdfjs-dist/legacy/build/pdf.js'));
+  if (pdfjsBuildDir.includes('app.asar') && !pdfjsBuildDir.includes('app.asar.unpacked')) {
+    pdfjsBuildDir = pdfjsBuildDir.replace('app.asar', 'app.asar.unpacked');
+  }
+  const pdfJsFileUrl = 'file:///' + path.join(pdfjsBuildDir, 'pdf.js').replace(/\\/g, '/');
+  const pdfWorkerFileUrl = 'file:///' + path.join(pdfjsBuildDir, 'pdf.worker.js').replace(/\\/g, '/');
+
+  const tempHtmlPath = path.join(os.tmpdir(), `pds_ocr_page_${Date.now()}_${Math.random().toString(36).slice(2)}.html`);
+
+  const b64Pdf = pdfBuffer.toString('base64');
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#fff;">
+<canvas id="the-canvas"></canvas>
+<script src="${pdfJsFileUrl}"></script>
+<script>
+window.renderPageNow = async function() {
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "${pdfWorkerFileUrl}";
+    const raw = atob("${b64Pdf}");
+    const uint8 = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) uint8[i] = raw.charCodeAt(i);
+    const pdf = await pdfjsLib.getDocument({ data: uint8, disableWorker: true }).promise;
+    const page = await pdf.getPage(${pageNum});
+    const viewport = page.getViewport({ scale: ${scale} });
+    const canvas = document.getElementById('the-canvas');
+    const context = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: context, viewport }).promise;
+    return {
+      ok: true,
+      dataUrl: canvas.toDataURL('image/png'),
+      width: viewport.width,
+      height: viewport.height
+    };
+  } catch (err) {
+    return { ok: false, error: err ? (err.message || String(err)) : 'Unknown render error' };
+  }
+};
+</script>
+</body>
+</html>`;
+
+  fs.writeFileSync(tempHtmlPath, html, 'utf-8');
+
+  const win = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 1600,
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: false,
+      nodeIntegration: false,
+      webSecurity: false
+    }
+  });
+
+  try {
+    await win.loadFile(tempHtmlPath);
+    const res = await win.webContents.executeJavaScript('window.renderPageNow()');
+    if (!res || !res.ok || !res.dataUrl) {
+      throw new Error(res && res.error ? res.error : 'Failed to rasterize PDF page');
+    }
+    const base64Data = res.dataUrl.replace(/^data:image\/png;base64,/, '');
+    return {
+      pngBuffer: Buffer.from(base64Data, 'base64'),
+      width: res.width,
+      height: res.height
+    };
+  } finally {
+    if (!win.isDestroyed()) win.destroy();
+    try { if (fs.existsSync(tempHtmlPath)) fs.unlinkSync(tempHtmlPath); } catch (e) {}
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 820,
+    width: 1260,
+    height: 840,
     minWidth: 980,
     minHeight: 680,
-    title: 'PrivateDoc Studio Pro — 100% Offline PDF & Word Suite',
+    title: 'PrivateDoc Studio Pro v2.0 — 100% Offline PDF ⇄ Word, OCR & Privacy Suite',
     backgroundColor: '#0b0f19',
     autoHideMenuBar: true,
     webPreferences: {
@@ -65,7 +147,13 @@ function createWindow() {
   // Enforce Zero-Cloud Air-Gap Firewall: block any accidental external HTTP/HTTPS requests
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const url = details.url || '';
-    if (url.startsWith('file://') || url.startsWith('data:') || url.startsWith('devtools://') || url.startsWith('chrome-extension://')) {
+    if (
+      url.startsWith('file://') ||
+      url.startsWith('data:') ||
+      url.startsWith('blob:') ||
+      url.startsWith('devtools://') ||
+      url.startsWith('chrome-extension://')
+    ) {
       callback({ cancel: false });
     } else {
       blockedOutboundRequests++;
@@ -84,13 +172,14 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', async () => {
+  await docEngine.shutdownOcrWorker();
   if (process.platform !== 'darwin') app.quit();
 });
 
 // ==================== IPC HANDLERS ====================
 
-// 1. Open Native File Dialog
+// 1. Open Native File Dialog (Now supports PDF, Word .docx, and Scanned Images .png/.jpg/.jpeg/.webp/.bmp)
 ipcMain.handle('dialog:selectFiles', async (_event, options = {}) => {
   const filters = [];
   if (options.type === 'pdf') {
@@ -98,11 +187,14 @@ ipcMain.handle('dialog:selectFiles', async (_event, options = {}) => {
   } else if (options.type === 'docx') {
     filters.push({ name: 'Word Documents (*.docx)', extensions: ['docx'] });
   } else {
-    filters.push({ name: 'PDF & Word Documents (*.pdf, *.docx)', extensions: ['pdf', 'docx'] });
+    filters.push({
+      name: 'Tài liệu PDF, Word & Ảnh Scan OCR (*.pdf, *.docx, *.png, *.jpg, *.jpeg, *.webp, *.bmp)',
+      extensions: ['pdf', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'bmp']
+    });
   }
 
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: options.title || 'Chọn tài liệu xử lý Offline',
+    title: options.title || 'Chọn tài liệu PDF, Word hoặc Ảnh Scan cần xử lý Offline',
     properties: ['openFile', 'multiSelections'],
     filters
   });
@@ -167,10 +259,11 @@ ipcMain.handle('shell:openPath', async (_event, targetPath) => {
   return false;
 });
 
-// 5. Batch Convert PDF <-> Word
+// 5. Batch Convert PDF <-> Word & Scanned PDF/Image OCR
 ipcMain.handle('engine:batchConvert', async (event, payload) => {
-  const { files, mode, outputDir, scrubMetadata, watermarkText } = payload;
+  const { files, mode, ocrMode = 'auto', ocrLang = 'vie+eng', outputDir, scrubMetadata, watermarkText } = payload;
   const results = [];
+  const imageExts = ['.png', '.jpg', '.jpeg', '.webp', '.bmp'];
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
@@ -188,15 +281,40 @@ ipcMain.handle('engine:batchConvert', async (event, payload) => {
       const ext = path.extname(file.path).toLowerCase();
       let res;
 
-      if (mode === 'pdf-to-word' || (mode === 'auto' && ext === '.pdf')) {
+      const commonOptions = {
+        scrubMetadata,
+        watermarkText,
+        ocrMode,
+        ocrLang,
+        renderPdfPageToPng: renderPdfPageToPngWithElectron,
+        onProgress: (p) => {
+          event.sender.send('engine:progress', {
+            current: i + 1,
+            total: files.length,
+            fileName: `${file.name} (${p.message || 'OCR'})`,
+            status: 'ocr'
+          });
+        }
+      };
+
+      if (imageExts.includes(ext)) {
+        const outExt = mode === 'word-to-pdf' ? '.pdf' : '.docx';
+        const outPath = path.join(targetDir, `${baseName}_OCR${outExt}`);
+        res = await docEngine.convertImageWithOcr(
+          file.path,
+          outPath,
+          commonOptions,
+          renderHtmlToPdfWithElectron
+        );
+      } else if (mode === 'pdf-to-word' || (mode === 'auto' && ext === '.pdf')) {
         const outPath = path.join(targetDir, `${baseName}_Converted.docx`);
-        res = await docEngine.convertPdfToDocx(file.path, outPath, { scrubMetadata });
+        res = await docEngine.convertPdfToDocx(file.path, outPath, commonOptions);
       } else if (mode === 'word-to-pdf' || (mode === 'auto' && ext === '.docx')) {
         const outPath = path.join(targetDir, `${baseName}_Converted.pdf`);
         res = await docEngine.convertDocxToPdf(
           file.path,
           outPath,
-          { scrubMetadata, watermarkText },
+          commonOptions,
           renderHtmlToPdfWithElectron
         );
       } else {
@@ -221,7 +339,7 @@ ipcMain.handle('engine:batchConvert', async (event, payload) => {
   return results;
 });
 
-// 6. Smart Redaction + Metadata Scrubber
+// 6. Smart Redaction + Metadata Scrubber (Supports digital PDF, Scanned PDF via OCR, and Word)
 ipcMain.handle('engine:privacyProcess', async (_event, payload) => {
   const { files, action, redactionConfig, outputDir } = payload;
   const results = [];
@@ -234,7 +352,9 @@ ipcMain.handle('engine:privacyProcess', async (_event, payload) => {
     try {
       if (action === 'redact') {
         const outPath = path.join(targetDir, `${baseName}_Redacted${ext}`);
-        const res = await docEngine.redactSensitiveDocument(file.path, outPath, redactionConfig);
+        const res = await docEngine.redactSensitiveDocument(file.path, outPath, redactionConfig, {
+          renderPdfPageToPng: renderPdfPageToPngWithElectron
+        });
         results.push({ fileName: file.name, ...res });
       } else if (action === 'scrub-metadata') {
         const outPath = path.join(targetDir, `${baseName}_CleanMeta${ext}`);
@@ -313,7 +433,7 @@ ipcMain.handle('engine:organizePdf', async (_event, payload) => {
   return results;
 });
 
-// 9. Generate Sample Test Documents (Vietnamese Contract PDF & Word) so User can test immediately with 1 click!
+// 9. Generate Sample Test Documents (Vietnamese Contract PDF, Scanned Image for OCR & Word)
 ipcMain.handle('demo:generateSampleFiles', async () => {
   const sampleDir = path.join(app.getPath('documents'), 'PrivateDoc_Samples');
   if (!fs.existsSync(sampleDir)) {
@@ -322,8 +442,8 @@ ipcMain.handle('demo:generateSampleFiles', async () => {
 
   const sampleDocxPath = path.join(sampleDir, 'Hop_Dong_NDA_Mat_Mau.docx');
   const samplePdfPath = path.join(sampleDir, 'Bao_Cao_Tai_Chinh_Noi_Bo_Mau.pdf');
+  const sampleScanPngPath = path.join(sampleDir, 'Anh_Chup_Scan_Hop_Dong_OCR_Mau.png');
 
-  // Create a rich Vietnamese Word Contract (.docx) containing sensitive data & tables
   const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType } = require('docx');
   const doc = new Document({
     creator: 'Nguyen Van A - Giám Đốc Tài Chính',
@@ -401,19 +521,27 @@ ipcMain.handle('demo:generateSampleFiles', async () => {
   const docxBuffer = await Packer.toBuffer(doc);
   fs.writeFileSync(sampleDocxPath, docxBuffer);
 
-  // Convert that Word file to a rich Vietnamese Sample PDF using our local engine!
   await docEngine.convertDocxToPdf(sampleDocxPath, samplePdfPath, { scrubMetadata: false }, renderHtmlToPdfWithElectron);
 
-  const files = [samplePdfPath, sampleDocxPath].map(fp => {
-    const stat = fs.statSync(fp);
-    return {
-      path: fp,
-      name: path.basename(fp),
-      ext: path.extname(fp).toLowerCase(),
-      size: stat.size,
-      dir: path.dirname(fp)
-    };
-  });
+  // Also rasterize the PDF into a sample Scanned Image PNG so user can test Vietnamese Offline OCR immediately!
+  const pdfBuf = fs.readFileSync(samplePdfPath);
+  const pngInfo = await renderPdfPageToPngWithElectron(pdfBuf, 1, 2.0);
+  if (pngInfo && pngInfo.pngBuffer) {
+    fs.writeFileSync(sampleScanPngPath, pngInfo.pngBuffer);
+  }
+
+  const files = [samplePdfPath, sampleDocxPath, sampleScanPngPath]
+    .filter(fp => fs.existsSync(fp))
+    .map(fp => {
+      const stat = fs.statSync(fp);
+      return {
+        path: fp,
+        name: path.basename(fp),
+        ext: path.extname(fp).toLowerCase(),
+        size: stat.size,
+        dir: path.dirname(fp)
+      };
+    });
 
   return {
     sampleDir,
@@ -427,7 +555,7 @@ ipcMain.handle('security:getStatus', async () => {
     airGapActive: true,
     outboundRequestsAllowed: 0,
     blockedOutboundRequests,
-    engineLocation: 'Local CPU / Memory Only',
+    engineLocation: 'Local CPU / Offline OCR (VIE+ENG)',
     tempDataPolicy: 'Auto-wipe on exit'
   };
 });

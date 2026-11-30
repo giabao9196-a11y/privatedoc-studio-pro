@@ -112,12 +112,12 @@
       <section class="workspace-grid">
         <div class="file-panel">
           <div id="dropZone" class="drop-zone">
-            <div class="drop-icon">📄 ⇄ 📝</div>
-            <h3 data-i18n="dropTitle">Kéo thả file PDF hoặc Word (.docx) vào đây</h3>
-            <p data-i18n="dropDesc">Xử lý hàng loạt 100% trên máy tính của bạn — Không giới hạn dung lượng, không tải lên mạng</p>
+            <div class="drop-icon">📄 ⇄ 📝 👁️</div>
+            <h3 data-i18n="dropTitle">Kéo thả file PDF, Word (.docx) hoặc Ảnh Scan (.png, .jpg) vào đây</h3>
+            <p data-i18n="dropDesc">Tích hợp OCR Tiếng Việt + Tiếng Anh 100% Offline — Bóc tách cả file PDF Scan & Ảnh chụp không cần mạng</p>
             <div class="drop-actions">
               <button id="btnBrowseAll" class="btn-primary">
-                <span>📂</span> <span data-i18n="btnBrowseFiles">Chọn File PDF / Word...</span>
+                <span>📂</span> <span data-i18n="btnBrowseFiles">Chọn File PDF / Word / Ảnh Scan...</span>
               </button>
             </div>
           </div>
@@ -169,6 +169,22 @@
                     <small data-i18n="modeWord2PdfDesc">Render PDF chuẩn A4 sắc nét, không cần cài đặt MS Office</small>
                   </div>
                 </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>👁️ Chế độ Nhận diện chữ OCR Tiếng Việt & Tiếng Anh Offline (Cho PDF Scan & Ảnh chụp):</label>
+              <div class="form-row-2" style="gap: 10px; margin-bottom: 6px;">
+                <select id="selOcrMode" style="padding: 8px 10px; border-radius: 8px; background: #111827; color: #f8fafc; border: 1px solid #334155;">
+                  <option value="auto" selected>⚡ Tự động bật OCR khi gặp trang PDF Scan / Ảnh chụp</option>
+                  <option value="force">🔍 Bắt buộc quét OCR toàn bộ các trang (Force OCR)</option>
+                  <option value="off">🚫 Tắt OCR (Chỉ lấy lớp văn bản số có sẵn)</option>
+                </select>
+                <select id="selOcrLang" style="padding: 8px 10px; border-radius: 8px; background: #111827; color: #f8fafc; border: 1px solid #334155;">
+                  <option value="vie+eng" selected>🇻🇳 + 🇬🇧 Tiếng Việt & Tiếng Anh (vie+eng)</option>
+                  <option value="vie">🇻🇳 Chỉ Tiếng Việt (vie)</option>
+                  <option value="eng">🇬🇧 Chỉ Tiếng Anh (eng)</option>
+                </select>
               </div>
             </div>
 

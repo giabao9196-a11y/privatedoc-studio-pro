@@ -75,10 +75,11 @@ function formatBytes(bytes) {
 }
 
 function addFilesToQueue(newFiles) {
+  const allowedExts = ['.pdf', '.docx', '.png', '.jpg', '.jpeg', '.webp', '.bmp'];
   for (const f of newFiles) {
     if (!f || !f.path) continue;
     const ext = (f.ext || '').toLowerCase();
-    if (ext !== '.pdf' && ext !== '.docx') continue;
+    if (!allowedExts.includes(ext)) continue;
     if (!fileQueue.some(existing => existing.path === f.path)) {
       fileQueue.push(f);
     }
@@ -99,10 +100,13 @@ function renderFileQueue() {
   listEl.innerHTML = fileQueue
     .map((f, idx) => {
       const isPdf = f.ext === '.pdf';
+      const isDocx = f.ext === '.docx';
+      const badgeClass = isPdf ? 'ext-pdf' : isDocx ? 'ext-docx' : 'ext-pdf';
+      const badgeLabel = isPdf ? 'PDF' : isDocx ? 'DOCX' : 'IMG•OCR';
       return `
         <div class="file-item">
           <div class="file-item-left">
-            <span class="ext-badge ${isPdf ? 'ext-pdf' : 'ext-docx'}">${isPdf ? 'PDF' : 'DOCX'}</span>
+            <span class="ext-badge ${badgeClass}">${badgeLabel}</span>
             <span class="file-name" title="${f.path}">${f.name}</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
@@ -146,6 +150,8 @@ function renderResults(results, actionLabel) {
       let details = '';
       if (r.pagesConverted !== undefined) {
         details = `${r.pagesConverted} trang`;
+        if (r.ocrPagesCount) details += ` • 👁️ Đã quét OCR ${r.ocrPagesCount} trang${r.ocrConfidence ? ` (${r.ocrConfidence}%)` : ''}`;
+        if (r.totalWords) details += ` • ${r.totalWords} từ`;
         if (r.detectedTables) details += ` • ${r.detectedTables} bảng biểu`;
         if (r.metadataScrubbed) details += ` • Đã xóa Metadata ẩn`;
       } else if (r.totalRedactions !== undefined) {
@@ -307,15 +313,21 @@ document.getElementById('btnRunConvert').addEventListener('click', async () => {
     return;
   }
   const mode = document.querySelector('input[name="convertMode"]:checked').value;
+  const ocrModeEl = document.getElementById('selOcrMode');
+  const ocrLangEl = document.getElementById('selOcrLang');
+  const ocrMode = ocrModeEl ? ocrModeEl.value : 'auto';
+  const ocrLang = ocrLangEl ? ocrLangEl.value : 'vie+eng';
   const scrubMetadata = document.getElementById('chkConvertScrubMeta').checked;
   const watermarkText = document.getElementById('txtConvertWatermark').value.trim();
 
   const statusEl = document.getElementById('progressStatusText');
-  statusEl.textContent = 'Đang chuyển đổi tài liệu Offline...';
+  statusEl.textContent = 'Đang chuyển đổi & quét OCR tài liệu Offline...';
 
   const results = await window.privateDocAPI.batchConvert({
     files: fileQueue,
     mode,
+    ocrMode,
+    ocrLang,
     outputDir: customOutputDir,
     scrubMetadata,
     watermarkText
