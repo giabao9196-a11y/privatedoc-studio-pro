@@ -167,7 +167,7 @@ async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath, options =
  * Render a specific PDF page to a high-DPI PNG buffer using an offscreen Electron BrowserWindow + pdf.js canvas
  * Enables 100% Offline OCR on scanned PDFs without any external Poppler/Ghostscript dependencies!
  */
-async function renderPdfPageToPngWithElectron(pdfBuffer, pageNum = 1, scale = 2.0) {
+async function renderPdfPageToPngWithElectron(pdfBuffer, pageNum = 1, scale = 2.4) {
   let pdfjsBuildDir = path.dirname(require.resolve('pdfjs-dist/legacy/build/pdf.js'));
   if (pdfjsBuildDir.includes('app.asar') && !pdfjsBuildDir.includes('app.asar.unpacked')) {
     pdfjsBuildDir = pdfjsBuildDir.replace('app.asar', 'app.asar.unpacked');
@@ -301,76 +301,6 @@ window.renderPageNow = async function() {
         });
       }
     }
-
-    // 2. Erase ONLY pure line pixels along detected vertical/horizontal table borders
-    // Protect text letters that touch/approach the border by checking if pixels immediately outside the line (+-4..6px) are also dark!
-    for (const tbl of validTables) {
-      const topY = tbl.y0;
-      const botY = tbl.y1;
-      const leftX = tbl.vCols[0];
-      const rightX = tbl.vCols[tbl.vCols.length - 1];
-
-      for (const vx of tbl.vCols) {
-        for (let y = Math.max(2, topY - 4); y <= Math.min(H - 3, botY + 4); y++) {
-          const hasTextLeft = isDark(vx - 5, y) || isDark(vx - 6, y);
-          const hasTextRight = isDark(vx + 5, y) || isDark(vx + 6, y);
-          if (hasTextLeft || hasTextRight) continue;
-          for (let dx = -2; dx <= 2; dx++) {
-            const px = vx + dx;
-            if (px >= 0 && px < W) {
-              const idx = (y * W + px) * 4;
-              imgData[idx] = 255;
-              imgData[idx+1] = 255;
-              imgData[idx+2] = 255;
-            }
-          }
-        }
-      }
-
-      for (const hy of tbl.hRows) {
-        for (let x = Math.max(2, leftX - 4); x <= Math.min(W - 3, rightX + 4); x++) {
-          const hasTextAbove = isDark(x, hy - 5) || isDark(x, hy - 6);
-          const hasTextBelow = isDark(x, hy + 5) || isDark(x, hy + 6);
-          if (hasTextAbove || hasTextBelow) continue;
-          for (let dy = -2; dy <= 2; dy++) {
-            const py = hy + dy;
-            if (py >= 0 && py < H) {
-              const idx = (py * W + x) * 4;
-              imgData[idx] = 255;
-              imgData[idx+1] = 255;
-              imgData[idx+2] = 255;
-            }
-          }
-        }
-      }
-    }
-
-    // 3. Erase isolated scan dust/speckles (< 4x4 dark blobs surrounded by white background) so Tesseract doesn't output random 'Ñ', '~', '['!
-    for (let y = 4; y < H - 4; y += 2) {
-      for (let x = 4; x < W - 4; x += 2) {
-        if (!isDark(x, y)) continue;
-        // Check perimeter of 9x9 box around (x, y)
-        let borderDark = false;
-        for (let d = -4; d <= 4; d += 2) {
-          if (isDark(x + d, y - 4) || isDark(x + d, y + 4) || isDark(x - 4, y + d) || isDark(x + 4, y + d)) {
-            borderDark = true;
-            break;
-          }
-        }
-        if (!borderDark) {
-          for (let dy = -3; dy <= 3; dy++) {
-            for (let dx = -3; dx <= 3; dx++) {
-              const idx = ((y + dy) * W + (x + dx)) * 4;
-              imgData[idx] = 255;
-              imgData[idx+1] = 255;
-              imgData[idx+2] = 255;
-            }
-          }
-        }
-      }
-    }
-
-    context.putImageData(imgObj, 0, 0);
 
     return {
       ok: true,
@@ -553,7 +483,7 @@ ipcMain.handle('shell:openPath', async (_event, targetPath) => {
 
 // 5. Batch Convert PDF <-> Word & Scanned PDF/Image OCR
 ipcMain.handle('engine:batchConvert', async (event, payload) => {
-  const { files, mode, ocrMode = 'auto', ocrLang = 'vie+eng', outputDir, scrubMetadata, watermarkText } = payload;
+  const { files, mode, ocrMode = 'auto', ocrLang = 'vie', outputDir, scrubMetadata, watermarkText } = payload;
   const results = [];
   const imageExts = ['.png', '.jpg', '.jpeg', '.webp', '.bmp'];
 

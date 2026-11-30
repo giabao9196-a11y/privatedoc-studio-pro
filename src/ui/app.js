@@ -316,7 +316,7 @@ document.getElementById('btnRunConvert').addEventListener('click', async () => {
   const ocrModeEl = document.getElementById('selOcrMode');
   const ocrLangEl = document.getElementById('selOcrLang');
   const ocrMode = ocrModeEl ? ocrModeEl.value : 'auto';
-  const ocrLang = ocrLangEl ? ocrLangEl.value : 'vie+eng';
+  const ocrLang = ocrLangEl ? ocrLangEl.value : 'vie';
   const scrubMetadata = document.getElementById('chkConvertScrubMeta').checked;
   const watermarkText = document.getElementById('txtConvertWatermark').value.trim();
 

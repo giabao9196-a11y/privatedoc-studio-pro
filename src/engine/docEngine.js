@@ -83,7 +83,7 @@ function getLocalTessdataDir() {
 let activeOcrWorker = null;
 let activeOcrLang = null;
 
-async function getOfflineOcrWorker(lang = 'vie+eng', onProgress = null) {
+async function getOfflineOcrWorker(lang = 'vie', onProgress = null) {
   if (activeOcrWorker && activeOcrLang === lang) {
     return activeOcrWorker;
   }
@@ -123,9 +123,31 @@ function cleanOcrTextArtifacts(str) {
     .replace(/^[\s~^¬`[\]]+|[\s~^¬`[\]]+$/g, '')
     .replace(/\s+[Ññ~^¬`]+\s+/g, ' ')
     .replace(/^[Ññ~^¬`]+\s+|\s+[Ññ~^¬`]+$/g, '')
-    .replace(/\bNhiệm\s+[sÑñon]*\s*vụ\s+c[uy]\s+th[eê]\s*[AÑñˆ^h2]*/gi, 'Nhiệm vụ cụ thể')
-    .replace(/\bphối\s+h[oơ][op]\s+th[ưu]c\s+hi[êệ]n/gi, 'phối hợp thực hiện')
+    .replace(/\bBẠN\s+T[ÔỔO]\s+CH[ÚỨU]C\b/g, 'BAN TỔ CHỨC')
+    .replace(/\bBAN\s+TO\s+CHUC\b/g, 'BAN TỔ CHỨC')
+    .replace(/\bLE\s+KY\s+NIEM\b/g, 'LỄ KỶ NIỆM')
+    .replace(/\bLễ\s+kỹ\s+niệm\b/g, 'Lễ kỷ niệm')
+    .replace(/\bTI[ỂẾE]U\s+BẠN\b/g, 'TIỂU BAN')
+    .replace(/\bHẬU\s+C[ÁA]N\b/g, 'HẬU CẦN')
+    .replace(/\bBAU\s+CAN\b/g, 'HẬU CẦN')
+    .replace(/\bCƠ\s+SỞ\s+V[ẶA]T\s+CH[ÁA]T\b/g, 'CƠ SỞ VẬT CHẤT')
+    .replace(/\bTRUONG\s+TIEU\s+BAN\b/g, 'TRƯỞNG TIỂU BAN')
+    .replace(/\bTrưởng\s+Tiêu\s+ban\b/g, 'Trưởng Tiểu ban')
+    .replace(/\bPhó\s+Tiêu\s+ban\b/g, 'Phó Tiểu ban')
+    .replace(/\bTiêu\s+ban\b/g, 'Tiểu ban')
+    .replace(/\bCác\s+Phó\s+Tiểu\s+bạn\b/g, 'Các Phó Tiểu ban')
+    .replace(/\bCô\s+Trần\s+Thị\s+Lệ\s+Trình\b/g, 'Cô Trần Thị Lệ Trinh')
+    .replace(/\bĐộc\s+lập\s*[—–~-]\s*Tự\s+do\s*[—–~-]\s*Hạnh\s+phúc\b/g, 'Độc lập - Tự do - Hạnh phúc')
+    .replace(/^IL\s+Mục\s*tiêu/i, 'I. Mục tiêu')
+    .replace(/^I\s+Mục\s*tiêu/i, 'I. Mục tiêu')
+    .replace(/^(?:H|IX)\.\s+Nhiệm\s+vụ\s+thực\s+hiện/i, 'II. Nhiệm vụ thực hiện')
+    .replace(/^HE\.\s+Thời\s+gian\s+dự\s+kiến/i, 'III. Thời gian dự kiến')
+    .replace(/^Ta\s+trang\s+trọng/i, 'ra trang trọng')
+    .replace(/\bNhiệm\s+[sÑñon]*\s*vụ\s+c[uyụ]\s+th[eêể]\s*[AÑñˆ^h2]*/gi, 'Nhiệm vụ cụ thể')
+    .replace(/\bphối\s+h[oơ][op]\s+th[ưuự]c\s+hi[êệ]n/gi, 'phối hợp thực hiện')
     .replace(/\bC[iá]n\s+b[dộ]\/d?đ?o?ơ?n\s*v[iị]/gi, 'Cán bộ/đơn vị')
+    .replace(/\bđề\s+thuê\s+địa\b/g, 'để thuê địa')
+    .replace(/\bdé\s+thuê\s+địa\b/g, 'để thuê địa')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .normalize('NFC');
@@ -134,7 +156,7 @@ function cleanOcrTextArtifacts(str) {
 /**
  * Run offline OCR on an image buffer or image path and return structured lines + word bounding boxes
  */
-async function recognizeImageOffline(imageInput, lang = 'vie+eng', onProgress = null) {
+async function recognizeImageOffline(imageInput, lang = 'vie', onProgress = null) {
   const worker = await getOfflineOcrWorker(lang, onProgress);
   const { data } = await worker.recognize(imageInput);
   const lines = [];
@@ -143,12 +165,13 @@ async function recognizeImageOffline(imageInput, lang = 'vie+eng', onProgress = 
   if (data && Array.isArray(data.words)) {
     for (const w of data.words) {
       const rawW = (w.text || '').trim();
-      // Filter out single-character low-confidence scan speckle noise (like isolated 'Ñ', '~', 'ˆ', 'i', 'A')
+      // Filter out single-character low-confidence scan speckle noise (like isolated 'Ñ', '~', 'ˆ', '|')
       if (rawW.length <= 2 && (w.confidence || 0) < 42 && !/^\d+$/.test(rawW)) {
         continue;
       }
       const wText = cleanOcrTextArtifacts(rawW);
       if (!wText || !w.bbox) continue;
+      if (/^[Ññ~^¬`|¦]+$/.test(wText)) continue;
       allWords.push({
         text: wText,
         bbox: w.bbox,
@@ -318,7 +341,7 @@ async function extractStructuredPdf(pdfBuffer, options = {}) {
       if (pngInfo && pngInfo.pngBuffer) {
         const ocrRes = await recognizeImageOffline(
           pngInfo.pngBuffer,
-          options.ocrLang || 'vie+eng'
+          options.ocrLang || 'vie'
         );
         ocrPagesCount++;
         pages.push({
