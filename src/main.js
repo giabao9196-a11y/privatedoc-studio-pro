@@ -45,6 +45,23 @@ async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath, options =
       margin: 0 auto !important;
       box-sizing: border-box !important;
     }
+    table.vn-header-row {
+      width: calc(100% + 28pt) !important;
+      margin: 0 -14pt !important;
+      border-collapse: collapse !important;
+      border: none !important;
+      table-layout: fixed !important;
+    }
+    table.vn-header-row td {
+      border: none !important;
+      padding: 1pt 2pt !important;
+      vertical-align: baseline !important;
+      text-align: center !important;
+      white-space: nowrap !important;
+    }
+    table.vn-header-row span {
+      white-space: nowrap !important;
+    }
   </style>
   <script src="file:///${jszipPath}"></script>
   <script src="file:///${docxPreviewPath}"></script>
@@ -65,6 +82,31 @@ async function renderHtmlToPdfWithElectron(htmlContent, outputPdfPath, options =
           breakPages: true,
           useBase64URL: true
         });
+
+        // Post-process top-level paragraphs for Vietnamese Administrative National Header (Quốc hiệu / Tiêu ngữ)
+        // where docx-preview replaces <w:tab/> with an em-space (\u2003)
+        const paras = Array.from(document.querySelectorAll('section.docx p'));
+        for (const p of paras) {
+          if (p.closest('table')) continue;
+          const html = p.innerHTML || '';
+          const text = p.textContent || '';
+
+          if (text.includes('\\u2003') && text.trim().length > 10 && text.trim().length < 180) {
+            const parts = html.split('\\u2003');
+            if (parts.length === 2 && parts[0].replace(/<[^>]+>/g, '').trim() && parts[1].replace(/<[^>]+>/g, '').trim()) {
+              const tbl = document.createElement('table');
+              tbl.className = 'vn-header-row';
+              tbl.innerHTML =
+                '<tr>' +
+                '<td style="width:45%;">' + parts[0].trim() + '</td>' +
+                '<td style="width:55%;">' + parts[1].trim() + '</td>' +
+                '</tr>';
+              p.replaceWith(tbl);
+              continue;
+            }
+          }
+        }
+
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err ? (err.message || String(err)) : 'Unknown docx-preview error' };
