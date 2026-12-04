@@ -1,7 +1,7 @@
 {
   "name": "privatedoc-studio-pro",
   "productName": "PrivateDoc Studio Pro",
-  "version": "2.0.7",
+  "version": "2.2.1",
   "description": "100% Offline PDF to Word & Word to PDF Converter with Smart Redaction & Privacy Shield",
   "main": "src/main.js",
   "scripts": {
@@ -26,13 +26,32 @@
     "appId": "com.privatedocstudio.pro",
     "productName": "PrivateDoc Studio Pro",
     "directories": {
-      "output": "dist-v2.0.7"
+      "output": "dist-v2.2.1"
     },
     "files": [
       "src/**/*",
+      "!src/tessdata/**",
       "package.json"
     ],
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/pdfjs-dist/legacy/build/**",
+      "node_modules/docx-preview/**",
+      "node_modules/jszip/dist/**",
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/bmp-js/**",
+      "node_modules/idb-keyval/**",
+      "node_modules/is-electron/**",
+      "node_modules/is-url/**",
+      "node_modules/node-fetch/**",
+      "node_modules/whatwg-url/**",
+      "node_modules/tr46/**",
+      "node_modules/webidl-conversions/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/wasm-feature-detect/**",
+      "node_modules/zlibjs/**"
+    ],
     "extraResources": [
       {
         "from": "src/tessdata",

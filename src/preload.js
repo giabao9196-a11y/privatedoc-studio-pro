@@ -10,8 +10,14 @@ contextBridge.exposeInMainWorld('privateDocAPI', {
   privacyProcess: (payload) => ipcRenderer.invoke('engine:privacyProcess', payload),
   applyWatermark: (payload) => ipcRenderer.invoke('engine:applyWatermark', payload),
   organizePdf: (payload) => ipcRenderer.invoke('engine:organizePdf', payload),
+  cancelCurrentJob: () => ipcRenderer.invoke('engine:cancel'),
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
   generateSampleFiles: () => ipcRenderer.invoke('demo:generateSampleFiles'),
   getSecurityStatus: () => ipcRenderer.invoke('security:getStatus'),
+  getLicenseStatus: () => ipcRenderer.invoke('license:getStatus'),
+  activateLicense: (key) => ipcRenderer.invoke('license:activate', key),
+  deactivateLicense: () => ipcRenderer.invoke('license:deactivate'),
+  openPurchasePage: () => ipcRenderer.invoke('license:openPurchasePage'),
   getPathForFile: (file) => {
     if (webUtils && typeof webUtils.getPathForFile === 'function') {
       return webUtils.getPathForFile(file);

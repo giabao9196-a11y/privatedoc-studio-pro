@@ -1,6 +1,10 @@
 node_modules/
 dist/
 dist-*/
+.secrets/
 *.log
 .DS_Store
 Thumbs.db
+
+*.rar
+2.0.7/

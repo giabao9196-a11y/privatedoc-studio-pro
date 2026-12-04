@@ -18,8 +18,8 @@
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title">PrivateDoc <span class="pro-badge">PRO</span></div>
-          <div class="brand-sub" data-i18n="brandSub">100% Offline Document Suite</div>
+          <div class="brand-title">PrivateDoc <span id="brandPlanBadge" class="pro-badge is-free">FREE</span></div>
+          <div class="brand-sub" data-i18n="brandSub">Bộ Công Cụ Tài Liệu 100% Offline</div>
         </div>
       </div>
 
@@ -27,9 +27,20 @@
       <div class="airgap-card">
         <div class="airgap-dot"></div>
         <div class="airgap-info">
-          <div class="airgap-title" data-i18n="airgapTitle">AIR-GAP FIREWALL: BẬT</div>
+          <div class="airgap-title" data-i18n="airgapTitle">TƯỜNG LỬA AIR-GAP: ĐANG BẬT</div>
           <div class="airgap-desc" data-i18n="airgapDesc">0 byte gửi ra Internet • 100% Local CPU</div>
         </div>
+      </div>
+
+      <!-- Offline License Status Card -->
+      <div id="licenseCard" class="license-card">
+        <div class="license-card-top">
+          <strong id="licenseStatusTitle">Bản Miễn Phí</strong>
+          <small id="licenseStatusSub">Thử nghiệm tối đa 2 trang Scan</small>
+        </div>
+        <button id="btnOpenLicenseModal" class="btn-license" type="button">
+          <span id="btnOpenLicenseLabel">⭐ Nâng cấp Pro / Nhập Key</span>
+        </button>
       </div>
 
       <!-- Navigation -->
@@ -53,7 +64,7 @@
         <button class="nav-item" data-tab="watermark">
           <span class="nav-icon">🛡️</span>
           <div class="nav-label">
-            <strong data-i18n="navWatermarkTitle">Đóng Dấu Tài Liệu Mật</strong>
+            <strong><span data-i18n="navWatermarkTitle">Đóng Dấu Tài Liệu Mật</span> <span class="pro-pill">PRO</span></strong>
             <small data-i18n="navWatermarkSub">Chèn Watermark bảo vệ bản quyền</small>
           </div>
         </button>
@@ -70,7 +81,7 @@
           <span class="nav-icon">🔒</span>
           <div class="nav-label">
             <strong data-i18n="navAuditTitle">Chứng Nhận Air-Gap</strong>
-            <small data-i18n="navAuditSub">Kiểm tra tường lửa & Microsoft Store</small>
+            <small data-i18n="navAuditSub">Kiểm tra bảo mật & Tường lửa Offline</small>
           </div>
         </button>
       </nav>
@@ -86,7 +97,7 @@
           <button id="btnLangToggle" class="btn-ghost" title="Switch Language VI / EN">
             🌐 VI / EN
           </button>
-          <span class="version-tag">v1.0.0 Store Ready</span>
+          <span id="appVersionTag" class="version-tag">v2.0.8</span>
         </div>
       </div>
     </aside>
@@ -97,7 +108,7 @@
       <header class="topbar">
         <div class="output-picker">
           <span class="output-label" data-i18n="outputFolderLabel">📁 Thư mục lưu file:</span>
-          <code id="outputDirDisplay">Cùng thư mục với file gốc (Mặc định)</code>
+          <code id="outputDirDisplay" data-i18n="outputDefaultDir">Cùng thư mục với file gốc (Mặc định)</code>
           <button id="btnSelectOutputDir" class="btn-xs" data-i18n="btnChangeDir">Đổi thư mục...</button>
           <button id="btnResetOutputDir" class="btn-xs btn-muted" title="Reset">↺</button>
         </div>
@@ -126,7 +137,13 @@
           <div class="file-list-container">
             <div class="section-header">
               <h4 data-i18n="queueTitle">Danh sách tài liệu chờ xử lý</h4>
-              <span id="progressStatusText" class="progress-text">Sẵn sàng</span>
+              <div class="progress-controls">
+                <span id="progressStatusText" class="progress-text" data-i18n="statusReady">Sẵn sàng</span>
+                <button id="btnCancelJob" class="btn-xs btn-danger-outline" style="display: none;" data-i18n="btnCancel">Hủy</button>
+              </div>
+            </div>
+            <div id="progressBarWrap" class="progress-bar-wrap">
+              <div id="progressBarFill" class="progress-bar-fill"></div>
             </div>
             <div id="fileList" class="file-list">
               <!-- Populated by JS -->
@@ -173,17 +190,17 @@
             </div>
 
             <div class="form-group">
-              <label>👁️ Chế độ Nhận diện chữ OCR Tiếng Việt & Tiếng Anh Offline (Cho PDF Scan & Ảnh chụp):</label>
-              <div class="form-row-2" style="gap: 10px; margin-bottom: 6px;">
-                <select id="selOcrMode" style="padding: 8px 10px; border-radius: 8px; background: #111827; color: #f8fafc; border: 1px solid #334155;">
-                  <option value="auto" selected>⚡ Tự động bật OCR khi gặp trang PDF Scan / Ảnh chụp</option>
-                  <option value="force">🔍 Bắt buộc quét OCR toàn bộ các trang (Force OCR)</option>
-                  <option value="off">🚫 Tắt OCR (Chỉ lấy lớp văn bản số có sẵn)</option>
+              <label><span data-i18n="ocrSettingsLabel">👁️ Chế độ Nhận diện chữ OCR Offline (Cho PDF Scan & Ảnh chụp):</span> <span class="pro-pill" data-i18n="pillProOcr">PRO: Ảnh &gt;2 trang</span></label>
+              <div class="form-row-2">
+                <select id="selOcrMode" class="select-input">
+                  <option value="auto" selected data-i18n="optOcrAuto">⚡ Tự động OCR trang Scan / Ảnh</option>
+                  <option value="force" data-i18n="optOcrForce">🔍 Quét OCR toàn bộ các trang</option>
+                  <option value="off" data-i18n="optOcrOff">🚫 Tắt OCR (Chỉ lấy chữ số)</option>
                 </select>
-                <select id="selOcrLang" style="padding: 8px 10px; border-radius: 8px; background: #111827; color: #f8fafc; border: 1px solid #334155;">
-                  <option value="vie" selected>🇻🇳 Tiếng Việt Chuẩn Cao Cấp — LSTM Best (Khuyên dùng)</option>
-                  <option value="vie+eng">🇻🇳 + 🇬🇧 Song ngữ Tiếng Việt & Tiếng Anh (vie+eng)</option>
-                  <option value="eng">🇬🇧 Chỉ Tiếng Anh (eng)</option>
+                <select id="selOcrLang" class="select-input">
+                  <option value="vie" selected data-i18n="optLangVie">🇻🇳 Tiếng Việt LSTM Best (Khuyên dùng)</option>
+                  <option value="vie+eng" data-i18n="optLangVieEng">🇻🇳+🇬🇧 Song ngữ Việt & Anh (vie+eng)</option>
+                  <option value="eng" data-i18n="optLangEng">🇬🇧 Chỉ Tiếng Anh (eng)</option>
                 </select>
               </div>
             </div>
@@ -196,7 +213,7 @@
               </label>
               <div class="input-inline">
                 <label for="txtConvertWatermark" data-i18n="optWatermarkLabel">Đóng dấu Watermark (tùy chọn khi xuất PDF):</label>
-                <input type="text" id="txtConvertWatermark" placeholder="VD: TÀI LIỆU MẬT - INTERNAL USE ONLY (Để trống nếu không dùng)" />
+                <input type="text" id="txtConvertWatermark" data-i18n-placeholder="phConvertWatermark" placeholder="VD: TÀI LIỆU MẬT - INTERNAL USE ONLY (Để trống nếu không dùng)" />
               </div>
             </div>
 
@@ -218,8 +235,8 @@
                 <label class="radio-card selected">
                   <input type="radio" name="privacyAction" value="redact" checked />
                   <div>
-                    <strong data-i18n="actRedactTitle">██ Smart Redaction (Bôi đen thông tin nhạy cảm)</strong>
-                    <small data-i18n="actRedactDesc">Tự động tìm & che đen vĩnh viễn dữ liệu mật trên PDF và Word</small>
+                    <strong><span data-i18n="actRedactTitle">██ Smart Redaction (Bôi đen vĩnh viễn không thể khôi phục)</span> <span class="pro-pill">PRO</span></strong>
+                    <small data-i18n="actRedactDesc">Tìm & hủy lớp chữ nhạy cảm trên PDF (flatten vĩnh viễn) và Word</small>
                   </div>
                 </label>
 
@@ -256,7 +273,7 @@
 
               <div class="input-inline" style="margin-top: 10px;">
                 <label for="txtCustomKeywords" data-i18n="customKwLabel">Từ khóa mật muốn che thêm (cách nhau bởi dấu phẩy):</label>
-                <input type="text" id="txtCustomKeywords" placeholder="VD: 85.000.000 VNĐ, 500.000.000 VNĐ, Lê Hoàng Bảo Ngọc" value="85.000.000 VNĐ, 500.000.000 VNĐ" />
+                <input type="text" id="txtCustomKeywords" data-i18n-placeholder="phCustomKeywords" placeholder="VD: 85.000.000 VNĐ, 500.000.000 VNĐ, Lê Hoàng Bảo Ngọc" value="85.000.000 VNĐ, 500.000.000 VNĐ" />
               </div>
             </div>
 
@@ -269,27 +286,27 @@
           <div id="tab-watermark" class="tab-pane">
             <div class="pane-header">
               <h2 data-i18n="wmHeader">🛡️ Đóng Dấu Tài Liệu Mật (PDF Watermark)</h2>
-              <p data-i18n="wmDesc">Chèn chữ chéo lên toàn bộ các trang PDF để ngăn chặn sao chép hoặc rò rỉ tài liệu nội bộ.</p>
+              <p data-i18n="wmDesc">Chèn chữ chéo Unicode sắc nét lên toàn bộ các trang PDF để ngăn chặn sao chép hoặc rò rỉ tài liệu nội bộ.</p>
             </div>
 
             <div class="form-group">
               <label for="txtWatermarkContent" data-i18n="wmTextLabel">Nội dung dấu Watermark:</label>
-              <input type="text" id="txtWatermarkContent" value="CONFIDENTIAL - TAI LIEU MAT NOI BO" />
+              <input type="text" id="txtWatermarkContent" value="TÀI LIỆU MẬT - CONFIDENTIAL" />
               <div class="preset-chips">
-                <button type="button" class="chip" data-wm="CONFIDENTIAL - TAI LIEU MAT">CONFIDENTIAL</button>
-                <button type="button" class="chip" data-wm="DO NOT COPY - CAM SAO CHEP">DO NOT COPY</button>
-                <button type="button" class="chip" data-wm="DRAFT - BAN DU THAO">DRAFT</button>
-                <button type="button" class="chip" data-wm="INTERNAL USE ONLY">INTERNAL ONLY</button>
+                <button type="button" class="chip" data-wm="TÀI LIỆU MẬT - CONFIDENTIAL" data-i18n="chipConf">TÀI LIỆU MẬT</button>
+                <button type="button" class="chip" data-wm="CẤM SAO CHÉP - DO NOT COPY" data-i18n="chipNoCopy">CẤM SAO CHÉP</button>
+                <button type="button" class="chip" data-wm="BẢN DỰ THẢO - DRAFT" data-i18n="chipDraft">BẢN DỰ THẢO</button>
+                <button type="button" class="chip" data-wm="CHỈ DÙNG NỘI BỘ - INTERNAL ONLY" data-i18n="chipInternal">CHỈ DÙNG NỘI BỘ</button>
               </div>
             </div>
 
             <div class="form-row-2">
               <div class="form-group">
-                <label for="rngWmSize" data-i18n="wmSizeLabel">Cỡ chữ (Font Size): <span id="lblWmSize">38</span>pt</label>
+                <label for="rngWmSize"><span data-i18n="wmSizeLabel">Cỡ chữ (Font Size):</span> <span id="lblWmSize">38</span>pt</label>
                 <input type="range" id="rngWmSize" min="20" max="72" value="38" />
               </div>
               <div class="form-group">
-                <label for="rngWmOpacity" data-i18n="wmOpacityLabel">Độ đậm (Opacity): <span id="lblWmOpacity">18</span>%</label>
+                <label for="rngWmOpacity"><span data-i18n="wmOpacityLabel">Độ đậm (Opacity):</span> <span id="lblWmOpacity">18</span>%</label>
                 <input type="range" id="rngWmOpacity" min="5" max="50" value="18" />
               </div>
             </div>
@@ -345,39 +362,43 @@
             </button>
           </div>
 
-          <!-- TAB 5: AIR-GAP AUDIT & MICROSOFT STORE READINESS -->
+          <!-- TAB 5: LIVE AIR-GAP SECURITY AUDIT -->
           <div id="tab-audit" class="tab-pane">
             <div class="pane-header">
-              <h2 data-i18n="auditHeader">🔒 Chứng Nhận Air-Gap & Microsoft Store</h2>
-              <p data-i18n="auditDesc">Báo cáo kỹ thuật thời gian thực chứng minh ứng dụng không gửi bất kỳ dữ liệu nào ra ngoài.</p>
+              <h2 data-i18n="auditHeader">🔒 Chứng Nhận Air-Gap & Kiểm Thử Tường Lửa</h2>
+              <p data-i18n="auditDesc">Báo cáo bảo mật thời gian thực chứng minh 100% tài liệu chỉ được xử lý cục bộ trên CPU của bạn.</p>
             </div>
 
             <div class="audit-grid">
               <div class="audit-stat">
-                <span class="stat-label">Trạng thái Tường lửa Nội bộ</span>
-                <strong class="stat-val text-green">ACTIVE (CHẶN 100% HTTP/HTTPS)</strong>
+                <span class="stat-label" data-i18n="auditFirewallLabel">Trạng thái Tường lửa Nội bộ</span>
+                <strong class="stat-val text-green" data-i18n="auditFirewallVal">ĐANG BẬT (CHẶN 100% HTTP/HTTPS)</strong>
               </div>
               <div class="audit-stat">
-                <span class="stat-label">Dữ liệu gửi ra đám mây</span>
-                <strong class="stat-val text-green">0 Bytes</strong>
+                <span class="stat-label" data-i18n="auditCloudLabel">Dữ liệu gửi ra Internet</span>
+                <strong class="stat-val text-green" data-i18n="auditCloudVal">0 Bytes (Zero Telemetry)</strong>
               </div>
               <div class="audit-stat">
-                <span class="stat-label">Kết nối ngoài đã bị chặn</span>
+                <span class="stat-label" data-i18n="auditBlockedLabel">Kết nối ngoài đã bị chặn</span>
                 <strong id="auditBlockedCount" class="stat-val">0</strong>
               </div>
               <div class="audit-stat">
-                <span class="stat-label">Chuẩn đóng gói Microsoft Store</span>
-                <strong class="stat-val">MSIX / AppX Ready</strong>
+                <span class="stat-label" data-i18n="auditEngineLabel">Động cơ AI OCR & PDF</span>
+                <strong class="stat-val" data-i18n="auditEngineVal">100% Local CPU & LSTM Offline</strong>
               </div>
             </div>
 
-            <div class="store-guide-box">
-              <h4>📦 Tối ưu hóa khi đăng bán lên Microsoft Store:</h4>
-              <ul>
-                <li><strong>100% Self-Contained:</strong> Không yêu cầu máy khách hàng cài đặt Microsoft Word, Python hay Adobe Acrobat.</li>
-                <li><strong>Zero Telemetry Compliance:</strong> Đáp ứng tiêu chuẩn bảo mật cho khách hàng Luật sư, Kế toán, Nhân sự (HR), Y tế và Ngân hàng.</li>
-                <li><strong>Đóng gói 1 lệnh:</strong> Chạy <code>npm run dist:store</code> hoặc <code>npm run dist:exe</code> để xuất file cài đặt thương mại.</li>
-              </ul>
+            <div class="airgap-verify-box">
+              <div class="airgap-verify-header">
+                <strong data-i18n="auditVerifyTitle">🛡️ Kiểm chứng Tường lửa Air-Gap Trực Tiếp</strong>
+                <button id="btnTestAirGap" class="btn-verify" data-i18n="btnTestAirGap">🧪 Kiểm thử Tường lửa Ngay</button>
+              </div>
+              <p class="airgap-verify-desc" data-i18n="auditVerifyDesc">
+                Tất cả yêu cầu mạng ra ngoài (HTTP/HTTPS) đều bị chặn ngay tại tầng phiên hệ điều hành. Toàn bộ tệp tạm tự động được dọn sạch khi xử lý xong — an toàn cho tài liệu Pháp lý, Tài chính, Nhân sự (HR) và Y tế.
+              </p>
+              <div id="airgapTestLog" class="airgap-test-log" data-i18n="auditTestInitial">
+                Sẵn sàng: Bấm nút "Kiểm thử Tường lửa Ngay" để gửi một yêu cầu thử ra ngoài và xác minh tường lửa chặn tức thì.
+              </div>
             </div>
           </div>
 
@@ -385,7 +406,7 @@
           <div class="results-box">
             <div class="section-header">
               <h4 data-i18n="resultsTitle">✅ Kết quả xử lý gần nhất</h4>
-              <span id="resultSummaryBadge" class="badge-subtle">Chưa có tác vụ</span>
+              <span id="resultSummaryBadge" class="badge-subtle" data-i18n="noTaskYet">Chưa có tác vụ</span>
             </div>
             <div id="resultsList" class="results-list">
               <div class="empty-result" data-i18n="emptyResultText">
@@ -396,6 +417,62 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- OFFLINE PRO UPGRADE & ACTIVATION MODAL -->
+  <div id="licenseModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-icon">⭐</span>
+          <div>
+            <h3 data-i18n="licModalTitle">Nâng Cấp PrivateDoc Studio Pro</h3>
+            <p data-i18n="licModalSub">Kích hoạt 100% Offline bằng chữ ký số Ed25519 — giữ nguyên chuẩn bảo mật Air-Gap</p>
+          </div>
+        </div>
+        <button id="btnCloseLicenseModal" class="modal-close" type="button" title="Close">✕</button>
+      </div>
+
+      <div id="licenseReasonBanner" class="license-reason-banner" style="display: none;"></div>
+
+      <div class="modal-grid">
+        <div class="modal-card">
+          <h4 data-i18n="licPerksTitle">✨ Đặc quyền bản PRO</h4>
+          <ul class="license-perks">
+            <li data-i18n="licPerk1">🖼️ Chuyển Ảnh Scan (.png, .jpg, .webp) trực tiếp sang Word</li>
+            <li data-i18n="licPerk2">📄 Không giới hạn số trang PDF Scan OCR (bảng gộp & chữ ký)</li>
+            <li data-i18n="licPerk3">🕵️‍♂️ Smart Redaction hủy vĩnh viễn lớp chữ nhạy cảm 250 DPI</li>
+            <li data-i18n="licPerk4">🛡️ Đóng dấu Watermark tài liệu mật hàng loạt</li>
+            <li data-i18n="licPerk5">🔒 Chạy hoàn toàn Offline — không thu thập dữ liệu</li>
+          </ul>
+          <button id="btnBuyProOnline" class="btn-buy" type="button">
+            <span>🛒</span> <span data-i18n="btnBuyPro">Mua Bản Quyền Pro (Mở Trình Duyệt)</span>
+          </button>
+          <p class="modal-hint" data-i18n="licBuyHint">Thanh toán qua trình duyệt ngoài và nhận mã PDSPRO-... để kích hoạt Offline ngay.</p>
+        </div>
+
+        <div class="modal-card">
+          <div id="freeActivatePanel">
+            <h4 data-i18n="licActivateTitle">🔑 Kích hoạt bằng License Key</h4>
+            <label for="txtLicenseKeyInput" class="modal-label" data-i18n="licKeyLabel">Dán mã bản quyền của bạn (PDSPRO-...):</label>
+            <textarea id="txtLicenseKeyInput" class="license-textarea" rows="5" placeholder="PDSPRO-eyJ2IjoxLC..."></textarea>
+            <button id="btnActivateLicense" class="btn-run" type="button">
+              <span>🔓</span> <span data-i18n="btnActivate">Kích Hoạt Bản Quyền Ngay</span>
+            </button>
+          </div>
+
+          <div id="proActivePanel" style="display: none;">
+            <h4 data-i18n="licCertTitle">✅ Chứng Nhận Bản Quyền PRO</h4>
+            <div id="licenseCertDetails" class="license-cert-box"></div>
+            <button id="btnDeactivateLicense" class="btn-danger-soft" type="button">
+              <span>🔄</span> <span data-i18n="btnDeactivate">Hủy kích hoạt khỏi máy này</span>
+            </button>
+          </div>
+
+          <div id="licenseActionMsg" class="license-msg" style="display: none;"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="app.js"></script>
